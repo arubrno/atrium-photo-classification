@@ -1,0 +1,60 @@
+## Purpose
+
+Turns images into CLIP embeddings with a named model and stores them in a
+file that declares the model, so that embeddings can be computed once and
+reused only with a matching classifier.
+
+## ADDED Requirements
+
+### Requirement: Compute embeddings of images
+The `embed` command SHALL compute one embedding per readable image with
+the CLIP model named by the user and write them to an embeddings file.
+Input SHALL be image files, directories (searched recursively for image
+files) or a list file with one image path per line. Each embedding SHALL
+be L2-normalised.
+
+#### Scenario: Directory of images
+- **WHEN** the user runs `embed` on a directory with three JPEG and two
+  PNG images and names a model
+- **THEN** the embeddings file holds five rows, one per image, each with
+  a vector of the model's dimension and unit length
+
+#### Scenario: Unreadable image
+- **WHEN** one of the input files is not a decodable image
+- **THEN** that file gets no row, it is reported with its path and the
+  reason, the other images are embedded and the command exits with a
+  non-zero status
+
+### Requirement: Embeddings file format
+An embeddings file SHALL be a Parquet file with the columns `id` (string)
+and `embedding` (list of float32). The `id` of an image SHALL be its path
+relative to the input root. The file metadata SHALL record the embedding
+model identifier, the vector dimension and that the vectors are
+L2-normalised. Ids SHALL be unique within a file.
+
+#### Scenario: Model is declared
+- **WHEN** an embeddings file is written by `embed` with model `M`
+- **THEN** reading its metadata yields the model identifier `M` and the
+  dimension of the vectors
+
+#### Scenario: Precomputed file from elsewhere
+- **WHEN** a user writes a Parquet file with the required columns and
+  metadata by other means
+- **THEN** the tool accepts it like a file written by `embed`
+
+### Requirement: Embeddings match the model that uses them
+Every command that takes an embeddings file together with a model SHALL
+refuse it, with an error naming both model identifiers, when the
+embeddings file declares a different embedding model than the classifier
+was trained on, or declares none. Vectors that are not unit length SHALL
+be normalised before use.
+
+#### Scenario: Mismatched model
+- **WHEN** a classifier trained on model `A` gets an embeddings file
+  declaring model `B`
+- **THEN** the command fails before producing any output and the error
+  names `A` and `B`
+
+#### Scenario: Missing declaration
+- **WHEN** an embeddings file has no embedding model in its metadata
+- **THEN** the command fails and says that the model is not declared
