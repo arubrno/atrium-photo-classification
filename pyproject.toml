@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "atrium-photo-classification"
+version = "0.1.0"
+description = "Coarse content classification of archaeological photographs"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [
+  { name = "Institute of Archaeology of the Czech Academy of Sciences, Brno" },
+]
+dependencies = [
+  "numpy>=1.26",
+  "pillow>=10",
+  "pyarrow>=15",
+  "scikit-learn>=1.5",
+]
+
+[project.optional-dependencies]
+embed = ["torch>=2.2", "open_clip_torch>=2.24", "transformers>=4.40"]
+test = ["pytest>=8"]
+
+[project.urls]
+Repository = "https://github.com/arubrno/atrium-photo-classification"
+
+[project.scripts]
+atrium-photo-classification = "atrium_photo_classification.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
