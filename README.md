@@ -74,6 +74,12 @@ without it (for example with a CPU-only PyTorch build). The run crate
 records the device used. A GPU needs a CUDA build of PyTorch, installed
 from the PyTorch index before the `embed` extra.
 
+When a large model does not fit the GPU, lower `--batch-size` (default
+32) or add `--precision fp16`, which halves the memory of the model and
+needs `--device cuda` or a usable GPU under `auto`. Vectors are stored as
+float32 either way; fp16 embeddings differ from fp32 ones only slightly,
+and the run crate records the batch size and the precision.
+
 ### Formats
 
 - **Dataset manifest:** CSV with `id`, `label`, `split` (`train` or

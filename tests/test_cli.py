@@ -9,7 +9,8 @@ from atrium_photo_classification import model as mdl
 from atrium_photo_classification.cli import main
 from atrium_photo_classification.rocrate import METADATA
 
-from conftest import FAKE
+from conftest import FAKE, FakeEmbedder
+from atrium_photo_classification.images import discover
 
 
 def crate(run):
@@ -184,3 +185,35 @@ def test_device_ignored_with_embeddings(tmp_path, dataset):
                  str(e / "embeddings.parquet"), "--device", "cuda",
                  "--out", str(p)]) == 0
     assert "device" not in params(p)
+
+
+def test_batch_size_limits_batches(dataset):
+    refs = discover([str(dataset.parent)])
+    f = FakeEmbedder("rgb-2x2")
+    emb = em.embed_images(refs, f, batch_size=4)
+    assert max(f.batches) <= 4 and sum(f.batches) == len(refs)
+    assert len(emb.ids) == len(refs)
+
+
+def test_batch_size_and_precision_recorded(tmp_path, dataset):
+    run = tmp_path / "e"
+    assert main(["embed", str(dataset.parent), "--model", FAKE,
+                 "--batch-size", "8", "--out", str(run)]) == 0
+    p = params(run)
+    assert p["batch_size"] == 8 and p["precision"] == "fp32"
+
+
+def test_fp16_without_cuda_fails(tmp_path, dataset, capsys):
+    run = tmp_path / "e"
+    assert main(["embed", str(dataset.parent), "--model", FAKE,
+                 "--precision", "fp16", "--out", str(run)]) == 1
+    assert "fp16 needs a CUDA device" in capsys.readouterr().err
+    assert not (run / "embeddings.parquet").exists()
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "x"])
+def test_invalid_batch_size(tmp_path, dataset, value):
+    with pytest.raises(SystemExit) as e:
+        main(["embed", str(dataset.parent), "--model", FAKE,
+              "--batch-size", value, "--out", str(tmp_path / "e")])
+    assert e.value.code == 2

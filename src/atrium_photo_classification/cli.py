@@ -23,12 +23,14 @@ PREDICTIONS = "predictions.csv"
 METRICS = "metrics.json"
 
 
-def _embed_refs(refs, model_id, crate, strict, device):
-    embedder = em.get_embedder(model_id, device)
+def _embed_refs(refs, model_id, crate, strict, a):
+    embedder = em.get_embedder(model_id, a.device, a.precision)
     crate.param("device", embedder.device)
+    crate.param("precision", embedder.precision)
+    crate.param("batch_size", a.batch_size)
     for k, v in embedder.versions().items():
         crate.param(f"{k}_version", v)
-    emb = em.embed_images(refs, embedder)
+    emb = em.embed_images(refs, embedder, a.batch_size)
     crate.input_images(len(refs), emb.image_digest)
     if emb.failed:
         crate.note(f"{len(emb.failed)} of {len(refs)} images could not "
@@ -40,7 +42,7 @@ def _embed_refs(refs, model_id, crate, strict, device):
     return emb
 
 
-def _rows_vectors(manifest, rows, embeddings, model_id, crate, device):
+def _rows_vectors(manifest, rows, embeddings, model_id, crate, a):
     """Vectors of manifest rows, from an embeddings file or the images."""
     if embeddings:
         emb = em.read(embeddings)
@@ -53,7 +55,7 @@ def _rows_vectors(manifest, rows, embeddings, model_id, crate, device):
                             f"the embeddings file", "\n".join(missing))
         return emb.vectors[[index[r.id] for r in rows]]
     refs = [ImageRef(r.id, manifest.root / r.id) for r in rows]
-    emb = _embed_refs(refs, model_id, crate, strict=True, device=device)
+    emb = _embed_refs(refs, model_id, crate, strict=True, a=a)
     index = {i: k for k, i in enumerate(emb.ids)}
     return emb.vectors[[index[r.id] for r in rows]]
 
@@ -61,7 +63,7 @@ def _rows_vectors(manifest, rows, embeddings, model_id, crate, device):
 def cmd_embed(a, out, crate):
     crate.param("embedding_model", a.model)
     refs = discover(a.inputs)
-    emb = _embed_refs(refs, a.model, crate, strict=False, device=a.device)
+    emb = _embed_refs(refs, a.model, crate, strict=False, a=a)
     crate.param("dimension", int(emb.vectors.shape[1]))
     em.write(out / EMBEDDINGS, emb)
     print(f"{len(emb.ids)} of {len(refs)} images embedded -> "
@@ -89,8 +91,7 @@ def cmd_train(a, out, crate):
     crate.param("embedding_model", model_id)
     for k in ("C", "class_weight", "max_iter"):
         crate.param(k, getattr(a, k))
-    x = _rows_vectors(manifest, rows, a.embeddings, model_id, crate,
-                      a.device)
+    x = _rows_vectors(manifest, rows, a.embeddings, model_id, crate, a)
     from .rocrate import sha256_file
     m = mdl.train(x, [r.label for r in rows], model_id, a.C,
                   a.class_weight, a.max_iter, sha256_file(Path(a.dataset)))
@@ -120,7 +121,7 @@ def cmd_predict(a, out, crate):
         em.check_model(emb, m.embedding_model, str(a.embeddings))
     elif a.inputs:
         emb = _embed_refs(discover(a.inputs), m.embedding_model, crate,
-                          strict=False, device=a.device)
+                          strict=False, a=a)
     else:
         raise ToolError("give images or --embeddings")
     pr.write(out / PREDICTIONS, emb.ids, m.predict_proba(emb.vectors),
@@ -150,7 +151,7 @@ def cmd_evaluate(a, out, crate):
     if not rows:
         raise ToolError("no test row has a label the model knows")
     x = _rows_vectors(manifest, rows, a.embeddings, m.embedding_model, crate,
-                      a.device)
+                      a)
     proba = m.predict_proba(x)
     pred = [m.categories[k] for k in proba.argmax(axis=1)]
     true = [r.label for r in rows]
@@ -171,6 +172,17 @@ def cmd_evaluate(a, out, crate):
           f"{len(rows)} test rows -> {out / METRICS}")
 
 
+def _positive(v: str) -> int:
+    try:
+        n = int(v)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, "
+                                         f"got {v!r}")
+    return n
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=NAME, description="Coarse content classification of "
@@ -186,6 +198,13 @@ def parser() -> argparse.ArgumentParser:
         s.add_argument("--device", choices=em.DEVICES, default="auto",
                        help="where to embed images: auto (GPU if usable), "
                             "cpu or cuda (default auto)")
+        s.add_argument("--batch-size", dest="batch_size", type=_positive,
+                       default=em.BATCH,
+                       help=f"images per batch (default {em.BATCH}); "
+                            "lower it when the GPU runs out of memory")
+        s.add_argument("--precision", choices=em.PRECISIONS, default="fp32",
+                       help="fp16 halves GPU memory, needs cuda "
+                            "(default fp32)")
 
     s = sub.add_parser("embed", help="compute embeddings of images")
     s.add_argument("inputs", nargs="+",
