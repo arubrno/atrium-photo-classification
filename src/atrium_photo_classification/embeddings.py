@@ -14,11 +14,26 @@ from .images import ImageRef, load, set_digest
 
 KEY_MODEL, KEY_DIM, KEY_NORM = b"embedding_model", b"dimension", b"normalized"
 BATCH = 32
+DEVICES = ("auto", "cpu", "cuda")
+
+
+def resolve_device(requested: str, cuda_available: bool) -> str:
+    """Device to embed on: 'auto' prefers CUDA, 'cuda' requires it."""
+    if requested not in DEVICES:
+        raise ToolError(f"unknown device {requested!r}; expected one of "
+                        f"{', '.join(DEVICES)}")
+    if requested == "cuda" and not cuda_available:
+        raise ToolError("--device cuda: no usable CUDA device (is the "
+                        "installed PyTorch a CUDA build?)")
+    if requested == "auto":
+        return "cuda" if cuda_available else "cpu"
+    return requested
 
 
 class Embedder(Protocol):
     model_id: str
     dimension: int
+    device: str
 
     def embed(self, images: list) -> np.ndarray: ...
 
@@ -28,7 +43,7 @@ class Embedder(Protocol):
 class OpenClipEmbedder:
     """CLIP/SigLIP via open_clip; model id 'open_clip:<name>/<pretrained>'."""
 
-    def __init__(self, spec: str):
+    def __init__(self, spec: str, device: str = "auto"):
         try:
             import open_clip
             import torch
@@ -41,7 +56,7 @@ class OpenClipEmbedder:
             raise ToolError(f"open_clip model must be '<name>/<pretrained>', "
                             f"got {spec!r}")
         self._torch, self._open_clip = torch, open_clip
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.device = resolve_device(device, torch.cuda.is_available())
         self.model, _, self.preprocess = open_clip.create_model_and_transforms(
             name, pretrained=pretrained, device=self.device)
         self.model.eval()
@@ -72,13 +87,13 @@ class OpenClipEmbedder:
 BACKENDS = {"open_clip": OpenClipEmbedder}
 
 
-def get_embedder(model_id: str) -> Embedder:
+def get_embedder(model_id: str, device: str = "auto") -> Embedder:
     ns, sep, spec = model_id.partition(":")
     if not sep or ns not in BACKENDS:
         raise ToolError(f"unknown embedding model {model_id!r}; expected "
                         f"'<backend>:<model>' with backend in "
                         f"{sorted(BACKENDS)}")
-    return BACKENDS[ns](spec)
+    return BACKENDS[ns](spec, device)
 
 
 def normalize(x: np.ndarray) -> np.ndarray:

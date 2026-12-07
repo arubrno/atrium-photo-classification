@@ -68,6 +68,12 @@ The embedding model is `<backend>:<model>`; the only backend is
 `open_clip`, with `<name>/<pretrained>` as listed by
 `open_clip.list_pretrained()`.
 
+Images are embedded on a GPU when PyTorch has a usable CUDA device.
+`--device cpu` forces the CPU, `--device cuda` requires the GPU and fails
+without it (for example with a CPU-only PyTorch build). The run crate
+records the device used. A GPU needs a CUDA build of PyTorch, installed
+from the PyTorch index before the `embed` extra.
+
 ### Formats
 
 - **Dataset manifest:** CSV with `id`, `label`, `split` (`train` or

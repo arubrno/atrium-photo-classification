@@ -4,6 +4,7 @@ import json
 import numpy as np
 import pytest
 
+from atrium_photo_classification import embeddings as em
 from atrium_photo_classification import model as mdl
 from atrium_photo_classification.cli import main
 from atrium_photo_classification.rocrate import METADATA
@@ -138,3 +139,48 @@ def test_evaluate_excludes_unknown_labels(tmp_path, dataset, capsys):
     m = json.loads((tmp_path / "ev/metrics.json").read_text())
     assert m["excluded_rows"] == 1 and m["test_rows"] == 8
     assert "field/sub0/img10.jpg: unseen" in capsys.readouterr().err
+
+
+def params(run):
+    c = crate(run)
+    g = {e["@id"]: e for e in c["@graph"]}
+    return {g[o["@id"]]["name"]: g[o["@id"]]["value"]
+            for o in action(c)["object"] if o["@id"].startswith("#param-")}
+
+
+@pytest.mark.parametrize("requested, cuda, used", [
+    ("auto", True, "cuda"), ("auto", False, "cpu"), ("cpu", True, "cpu"),
+    ("cuda", True, "cuda")])
+def test_resolve_device(requested, cuda, used):
+    assert em.resolve_device(requested, cuda) == used
+
+
+def test_resolve_device_cuda_missing():
+    with pytest.raises(em.ToolError, match="CUDA"):
+        em.resolve_device("cuda", False)
+
+
+def test_device_recorded_in_crate(tmp_path, dataset):
+    run = tmp_path / "e"
+    assert main(["embed", str(dataset.parent), "--model", FAKE,
+                 "--device", "cpu", "--out", str(run)]) == 0
+    assert params(run)["device"] == "cpu"
+
+
+def test_device_cuda_missing_fails(tmp_path, dataset, capsys):
+    run = tmp_path / "e"
+    assert main(["embed", str(dataset.parent), "--model", FAKE,
+                 "--device", "cuda", "--out", str(run)]) == 1
+    assert "CUDA" in capsys.readouterr().err
+    assert not (run / "embeddings.parquet").exists()
+
+
+def test_device_ignored_with_embeddings(tmp_path, dataset):
+    e, m, p = tmp_path / "e", tmp_path / "m", tmp_path / "p"
+    main(["embed", str(dataset.parent), "--model", FAKE, "--out", str(e)])
+    main(["train", "--dataset", str(dataset), "--embeddings",
+          str(e / "embeddings.parquet"), "--out", str(m)])
+    assert main(["predict", str(m), "--embeddings",
+                 str(e / "embeddings.parquet"), "--device", "cuda",
+                 "--out", str(p)]) == 0
+    assert "device" not in params(p)

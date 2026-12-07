@@ -23,8 +23,9 @@ PREDICTIONS = "predictions.csv"
 METRICS = "metrics.json"
 
 
-def _embed_refs(refs, model_id, crate, strict):
-    embedder = em.get_embedder(model_id)
+def _embed_refs(refs, model_id, crate, strict, device):
+    embedder = em.get_embedder(model_id, device)
+    crate.param("device", embedder.device)
     for k, v in embedder.versions().items():
         crate.param(f"{k}_version", v)
     emb = em.embed_images(refs, embedder)
@@ -39,7 +40,7 @@ def _embed_refs(refs, model_id, crate, strict):
     return emb
 
 
-def _rows_vectors(manifest, rows, embeddings, model_id, crate):
+def _rows_vectors(manifest, rows, embeddings, model_id, crate, device):
     """Vectors of manifest rows, from an embeddings file or the images."""
     if embeddings:
         emb = em.read(embeddings)
@@ -52,7 +53,7 @@ def _rows_vectors(manifest, rows, embeddings, model_id, crate):
                             f"the embeddings file", "\n".join(missing))
         return emb.vectors[[index[r.id] for r in rows]]
     refs = [ImageRef(r.id, manifest.root / r.id) for r in rows]
-    emb = _embed_refs(refs, model_id, crate, strict=True)
+    emb = _embed_refs(refs, model_id, crate, strict=True, device=device)
     index = {i: k for k, i in enumerate(emb.ids)}
     return emb.vectors[[index[r.id] for r in rows]]
 
@@ -60,7 +61,7 @@ def _rows_vectors(manifest, rows, embeddings, model_id, crate):
 def cmd_embed(a, out, crate):
     crate.param("embedding_model", a.model)
     refs = discover(a.inputs)
-    emb = _embed_refs(refs, a.model, crate, strict=False)
+    emb = _embed_refs(refs, a.model, crate, strict=False, device=a.device)
     crate.param("dimension", int(emb.vectors.shape[1]))
     em.write(out / EMBEDDINGS, emb)
     print(f"{len(emb.ids)} of {len(refs)} images embedded -> "
@@ -88,7 +89,8 @@ def cmd_train(a, out, crate):
     crate.param("embedding_model", model_id)
     for k in ("C", "class_weight", "max_iter"):
         crate.param(k, getattr(a, k))
-    x = _rows_vectors(manifest, rows, a.embeddings, model_id, crate)
+    x = _rows_vectors(manifest, rows, a.embeddings, model_id, crate,
+                      a.device)
     from .rocrate import sha256_file
     m = mdl.train(x, [r.label for r in rows], model_id, a.C,
                   a.class_weight, a.max_iter, sha256_file(Path(a.dataset)))
@@ -118,7 +120,7 @@ def cmd_predict(a, out, crate):
         em.check_model(emb, m.embedding_model, str(a.embeddings))
     elif a.inputs:
         emb = _embed_refs(discover(a.inputs), m.embedding_model, crate,
-                          strict=False)
+                          strict=False, device=a.device)
     else:
         raise ToolError("give images or --embeddings")
     pr.write(out / PREDICTIONS, emb.ids, m.predict_proba(emb.vectors),
@@ -147,7 +149,8 @@ def cmd_evaluate(a, out, crate):
     rows = [r for r in rows if r.label in m.categories]
     if not rows:
         raise ToolError("no test row has a label the model knows")
-    x = _rows_vectors(manifest, rows, a.embeddings, m.embedding_model, crate)
+    x = _rows_vectors(manifest, rows, a.embeddings, m.embedding_model, crate,
+                      a.device)
     proba = m.predict_proba(x)
     pred = [m.categories[k] for k in proba.argmax(axis=1)]
     true = [r.label for r in rows]
@@ -180,6 +183,9 @@ def parser() -> argparse.ArgumentParser:
                        help="run directory for the outputs and the crate")
         s.add_argument("--overwrite", action="store_true",
                        help="replace a non-empty run directory")
+        s.add_argument("--device", choices=em.DEVICES, default="auto",
+                       help="where to embed images: auto (GPU if usable), "
+                            "cpu or cuda (default auto)")
 
     s = sub.add_parser("embed", help="compute embeddings of images")
     s.add_argument("inputs", nargs="+",

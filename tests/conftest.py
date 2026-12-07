@@ -19,8 +19,9 @@ class FakeEmbedder:
 
     dimension = 12
 
-    def __init__(self, spec):
+    def __init__(self, spec, device="auto"):
         self.model_id = f"fake:{spec}"
+        self.device = em.resolve_device(device, cuda_available=False)
 
     def embed(self, images):
         return np.stack([np.asarray(i.resize((2, 2)), np.float32).ravel()
