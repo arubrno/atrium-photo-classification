@@ -15,6 +15,7 @@ from .images import ImageRef, load, set_digest
 KEY_MODEL, KEY_DIM, KEY_NORM = b"embedding_model", b"dimension", b"normalized"
 BATCH = 32
 DEVICES = ("auto", "cpu", "cuda")
+PRECISIONS = ("fp32", "fp16")
 
 
 def resolve_device(requested: str, cuda_available: bool) -> str:
@@ -30,10 +31,21 @@ def resolve_device(requested: str, cuda_available: bool) -> str:
     return requested
 
 
+def check_precision(precision: str, device: str) -> None:
+    """Half precision is for GPU memory; refuse it elsewhere."""
+    if precision not in PRECISIONS:
+        raise ToolError(f"unknown precision {precision!r}; expected one "
+                        f"of {', '.join(PRECISIONS)}")
+    if precision == "fp16" and device != "cuda":
+        raise ToolError(f"--precision fp16 needs a CUDA device, the "
+                        f"device used is {device!r}")
+
+
 class Embedder(Protocol):
     model_id: str
     dimension: int
     device: str
+    precision: str
 
     def embed(self, images: list) -> np.ndarray: ...
 
@@ -43,7 +55,8 @@ class Embedder(Protocol):
 class OpenClipEmbedder:
     """CLIP/SigLIP via open_clip; model id 'open_clip:<name>/<pretrained>'."""
 
-    def __init__(self, spec: str, device: str = "auto"):
+    def __init__(self, spec: str, device: str = "auto",
+                 precision: str = "fp32"):
         try:
             import open_clip
             import torch
@@ -57,8 +70,12 @@ class OpenClipEmbedder:
                             f"got {spec!r}")
         self._torch, self._open_clip = torch, open_clip
         self.device = resolve_device(device, torch.cuda.is_available())
+        check_precision(precision, self.device)
+        self.precision = precision
         self.model, _, self.preprocess = open_clip.create_model_and_transforms(
             name, pretrained=pretrained, device=self.device)
+        if precision == "fp16":
+            self.model.half()
         self.model.eval()
         self.model_id = f"open_clip:{name}/{pretrained}"
         with torch.no_grad():
@@ -69,6 +86,8 @@ class OpenClipEmbedder:
     def embed(self, images: list) -> np.ndarray:
         torch = self._torch
         x = torch.stack([self.preprocess(i) for i in images]).to(self.device)
+        if self.precision == "fp16":
+            x = x.half()
         with torch.no_grad():
             return self.model.encode_image(x).float().cpu().numpy()
 
@@ -87,13 +106,14 @@ class OpenClipEmbedder:
 BACKENDS = {"open_clip": OpenClipEmbedder}
 
 
-def get_embedder(model_id: str, device: str = "auto") -> Embedder:
+def get_embedder(model_id: str, device: str = "auto",
+                 precision: str = "fp32") -> Embedder:
     ns, sep, spec = model_id.partition(":")
     if not sep or ns not in BACKENDS:
         raise ToolError(f"unknown embedding model {model_id!r}; expected "
                         f"'<backend>:<model>' with backend in "
                         f"{sorted(BACKENDS)}")
-    return BACKENDS[ns](spec, device)
+    return BACKENDS[ns](spec, device, precision)
 
 
 def normalize(x: np.ndarray) -> np.ndarray:
@@ -111,8 +131,11 @@ class Embedded:
     failed: list[tuple[str, str]] | None = None  # (id, reason)
 
 
-def embed_images(refs: list[ImageRef], embedder: Embedder) -> Embedded:
+def embed_images(refs: list[ImageRef], embedder: Embedder,
+                 batch_size: int = BATCH) -> Embedded:
     """Embed readable images; unreadable ones are collected, not fatal."""
+    if batch_size < 1:
+        raise ToolError(f"batch size must be at least 1, got {batch_size}")
     ids, vecs, digests, failed = [], [], {}, []
     batch_ids, batch = [], []
 
@@ -133,7 +156,7 @@ def embed_images(refs: list[ImageRef], embedder: Embedder) -> Embedded:
         digests[r.id] = digest
         batch.append(im)
         batch_ids.append(r.id)
-        if len(batch) == BATCH:
+        if len(batch) == batch_size:
             flush()
     flush()
     x = (np.concatenate(vecs) if vecs
