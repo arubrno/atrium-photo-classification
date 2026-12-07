@@ -1,0 +1,50 @@
+# run-paradata Specification
+
+## Purpose
+Documents every run of the tool as an RO-Crate in its output directory,
+so that each model, prediction and evaluation states how it was made.
+
+## Requirements
+
+### Requirement: Run directory
+Every command SHALL write its outputs into a run directory given by the
+user. The command SHALL refuse a non-empty run directory unless told to
+overwrite it.
+
+#### Scenario: Existing output
+- **WHEN** the run directory already holds files and overwrite is not
+  requested
+- **THEN** the command fails before doing any work
+
+### Requirement: RO-Crate of a run
+Every run directory SHALL contain an `ro-crate-metadata.json` conforming
+to RO-Crate 1.2 whose root declares the Process Run Crate 0.5 profile.
+The crate SHALL hold one `CreateAction` with the tool as `instrument`
+(name and version), the inputs as `object`, the files written as
+`result`, start and end time, action status and the run parameters. Every
+file in the run directory SHALL be listed in the root's `hasPart`.
+Evaluation metrics SHALL also be recorded on the action.
+
+#### Scenario: Successful run
+- **WHEN** `train` finishes
+- **THEN** the crate's action has status completed, lists the model
+  files as results with their SHA-256, and names the embedding model and
+  classifier parameters
+
+#### Scenario: Failed run
+- **WHEN** a command fails after creating the run directory
+- **THEN** the crate is still written with status failed and the error
+  message
+
+### Requirement: Inputs described without their content
+The crate SHALL describe inputs that are not in the run directory as
+contextual entities with a name and a SHA-256 checksum (for the dataset
+manifest, embeddings file and model) or, for sets of images, as one
+entity with the number of images and a checksum over their sorted ids
+and contents. The crate SHALL NOT list individual input images or copy
+any input file.
+
+#### Scenario: Prediction over a directory
+- **WHEN** `predict` runs over a directory of 1 000 images
+- **THEN** the crate has one input entity with count 1 000 and a
+  checksum, and no entity per image
