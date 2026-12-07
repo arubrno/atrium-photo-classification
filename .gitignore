@@ -1,0 +1,19 @@
+# data, models and run outputs do not belong in the repository
+/data/
+/models/
+/runs/
+*.parquet
+*.npy
+*.pt
+*.onnx
+*.joblib
+*.jpg
+*.jpeg
+*.png
+*.tif
+*.tiff
+
+# environment
+.venv/
+__pycache__/
+*.pyc
