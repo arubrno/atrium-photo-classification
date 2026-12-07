@@ -34,6 +34,78 @@ Every run (training, evaluation, prediction) writes its paradata as an
 [Process Run Crate 0.5](https://w3id.org/ro/wfrun/process/0.5) profile:
 one `CreateAction` with the tool version, inputs, outputs and metrics.
 
+## Usage
+
+```sh
+pip install 'atrium-photo-classification[embed]'   # with CLIP (torch)
+pip install atrium-photo-classification            # from embeddings only
+```
+
+Every command writes into its own run directory (`--out`), together with
+the run's `ro-crate-metadata.json`; a non-empty run directory is refused
+unless `--overwrite` is given.
+
+```sh
+M=open_clip:nllb-clip-base-siglip/mrl
+
+# embeddings of a directory of images (recursive), files or @list.txt;
+# ids are paths relative to the directory, as in the manifest
+atrium-photo-classification embed ds/ --model $M --out runs/emb
+
+# train on the train split of a dataset, from images or from embeddings
+atrium-photo-classification train --dataset ds/manifest.csv \
+    --embeddings runs/emb/embeddings.parquet --out runs/model
+
+# classify images (embedded with the model's CLIP) or embeddings
+atrium-photo-classification predict runs/model new-photos/ --out runs/pred
+
+# measure the model on the test split
+atrium-photo-classification evaluate runs/model --dataset ds/manifest.csv \
+    --out runs/eval
+```
+
+The embedding model is `<backend>:<model>`; the only backend is
+`open_clip`, with `<name>/<pretrained>` as listed by
+`open_clip.list_pretrained()`.
+
+### Formats
+
+- **Dataset manifest:** CSV with `id`, `label`, `split` (`train` or
+  `test`) and optionally `weight` (used only by `evaluate`). `id` is the
+  image path relative to the manifest. The split is part of the dataset;
+  the tool does not split.
+- **Embeddings:** Parquet with `id` (string) and `embedding` (list of
+  float32); the schema metadata declares `embedding_model`, `dimension`
+  and `normalized`. Files written by other means are accepted if they
+  declare the model.
+- **Model:** a run directory of `train` with `model.json` (embedding
+  model, categories, classifier parameters, checksum of the training
+  manifest) and `weights.npz` (plain arrays; loading runs no code).
+- **Predictions:** CSV with `id`, `category`, `confidence` and
+  `p:<category>` for every category of the model, sorted by `id`.
+  `evaluate` adds the true `label` after `id` and writes `metrics.json`
+  (accuracy, per-category precision, recall, F1, macro averages,
+  confusion matrix; also weighted when the manifest has `weight`).
+
+### Embeddings must match the classifier
+
+A classifier only understands vectors of the CLIP model it was trained
+on. `predict`, `evaluate` and `train` refuse an embeddings file that
+declares another model, or none. The check compares model identifiers,
+not vectors: embeddings computed elsewhere (another runtime, an ONNX
+export) under the same name can still differ slightly.
+
+### Paradata
+
+The crate of a run (RO-Crate 1.2, Process Run Crate 0.5) holds one
+`CreateAction`: the tool and its version, the parameters (including the
+versions of torch, open_clip and transformers when images are embedded),
+the input files by name and SHA-256, the written files, the metrics of
+`evaluate`, start and end time and status. A set of input images is one
+entity with its size and a checksum; individual images are never listed,
+so a crate can be shared without the data. A failed run still writes its
+crate, with the error.
+
 ## What does not belong here
 
 The repository is public, and `main` holds only the tool and the

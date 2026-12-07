@@ -1,0 +1,140 @@
+import csv
+import json
+
+import numpy as np
+import pytest
+
+from atrium_photo_classification import model as mdl
+from atrium_photo_classification.cli import main
+from atrium_photo_classification.rocrate import METADATA
+
+from conftest import FAKE
+
+
+def crate(run):
+    return json.loads((run / METADATA).read_text(encoding="utf-8"))
+
+
+def action(c):
+    return next(e for e in c["@graph"] if e.get("@type") == "CreateAction")
+
+
+def test_help_lists_commands(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    out = capsys.readouterr().out
+    for c in ("embed", "train", "predict", "evaluate"):
+        assert c in out
+
+
+def test_end_to_end(tmp_path, dataset):
+    emb, model, pred, ev = (tmp_path / n for n in
+                            ("emb", "model", "pred", "eval"))
+    root = dataset.parent
+    assert main(["embed", str(root), "--model", FAKE, "--out", str(emb)]) == 0
+    assert main(["train", "--dataset", str(dataset), "--embeddings",
+                 str(emb / "embeddings.parquet"), "--out", str(model)]) == 0
+    assert main(["predict", str(model), str(root / "field"),
+                 "--out", str(pred)]) == 0
+    assert main(["evaluate", str(model), "--dataset", str(dataset),
+                 "--embeddings", str(emb / "embeddings.parquet"),
+                 "--out", str(ev)]) == 0
+    m = json.loads((ev / "metrics.json").read_text())
+    assert m["test_rows"] == 9 and m["unweighted"]["accuracy"] == 1.0
+    assert "weighted" in m
+    with open(ev / "predictions.csv", encoding="utf-8") as f:
+        assert next(csv.reader(f))[:4] == ["id", "label", "category",
+                                           "confidence"]
+    with open(pred / "predictions.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert {r["category"] for r in rows} == {"field"}
+    for run in (emb, model, pred, ev):
+        assert action(crate(run))["actionStatus"]["@id"].endswith(
+            "CompletedActionStatus")
+
+
+def test_train_from_images_matches_embeddings(tmp_path, dataset):
+    a, b, e = tmp_path / "a", tmp_path / "b", tmp_path / "e"
+    assert main(["train", "--dataset", str(dataset), "--model", FAKE,
+                 "--out", str(a)]) == 0
+    main(["embed", str(dataset.parent), "--model", FAKE, "--out", str(e)])
+    assert main(["train", "--dataset", str(dataset), "--embeddings",
+                 str(e / "embeddings.parquet"), "--out", str(b)]) == 0
+    ma, mb = mdl.load(a), mdl.load(b)
+    assert ma.categories == mb.categories == ["aerial", "field", "object"]
+    np.testing.assert_allclose(ma.coef, mb.coef, rtol=1e-5, atol=1e-6)
+
+
+def test_train_is_reproducible(tmp_path, dataset):
+    for n in ("a", "b"):
+        assert main(["train", "--dataset", str(dataset), "--model", FAKE,
+                     "--out", str(tmp_path / n)]) == 0
+    assert (tmp_path / "a/weights.npz").read_bytes() == \
+        (tmp_path / "b/weights.npz").read_bytes()
+
+
+def test_model_is_self_describing_and_pickle_free(tmp_path, dataset):
+    main(["train", "--dataset", str(dataset), "--model", FAKE,
+          "--out", str(tmp_path / "m")])
+    d = json.loads((tmp_path / "m/model.json").read_text())
+    assert d["embedding_model"] == FAKE and d["dimension"] == 12
+    assert d["categories"] == ["aerial", "field", "object"]
+    assert d["classifier"]["type"] == mdl.CLASSIFIER
+    with np.load(tmp_path / "m/weights.npz", allow_pickle=False) as w:
+        assert all(w[k].dtype != object for k in w.files)
+
+
+def test_train_missing_ids_listed(tmp_path, dataset, capsys):
+    e = tmp_path / "e"
+    main(["embed", str(dataset.parent / "field"), "--model", FAKE,
+          "--out", str(e)])
+    rc = main(["train", "--dataset", str(dataset), "--embeddings",
+               str(e / "embeddings.parquet"), "--out", str(tmp_path / "m")])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "missing from the embeddings" in err
+    assert "object/sub0/img00.png" in err
+    # the crate records the failure but not the ids
+    text = (tmp_path / "m" / METADATA).read_text()
+    assert "FailedActionStatus" in text and "img00" not in text
+
+
+def test_predict_refuses_mismatched_embeddings(tmp_path, dataset, capsys):
+    main(["train", "--dataset", str(dataset), "--model", FAKE,
+          "--out", str(tmp_path / "m")])
+    main(["embed", str(dataset.parent), "--model", "fake:other",
+          "--out", str(tmp_path / "e")])
+    rc = main(["predict", str(tmp_path / "m"), "--embeddings",
+               str(tmp_path / "e/embeddings.parquet"),
+               "--out", str(tmp_path / "p")])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "fake:other" in err and FAKE in err
+    assert not (tmp_path / "p/predictions.csv").exists()
+
+
+def test_evaluate_without_test_rows(tmp_path, dataset, capsys):
+    main(["train", "--dataset", str(dataset), "--model", FAKE,
+          "--out", str(tmp_path / "m")])
+    only_train = tmp_path / "train.csv"
+    lines = dataset.read_text().splitlines()
+    only_train.write_text("\n".join([lines[0]] + [
+        line for line in lines[1:] if ",train," in line]) + "\n")
+    rc = main(["evaluate", str(tmp_path / "m"), "--dataset",
+               str(only_train), "--out", str(tmp_path / "ev")])
+    assert rc == 1 and "no row with split 'test'" in capsys.readouterr().err
+
+
+def test_evaluate_excludes_unknown_labels(tmp_path, dataset, capsys):
+    main(["train", "--dataset", str(dataset), "--model", FAKE,
+          "--out", str(tmp_path / "m")])
+    text = dataset.read_text().replace(
+        "field/sub0/img10.jpg,field,test", "field/sub0/img10.jpg,unseen,test")
+    assert "unseen" in text
+    changed = dataset.parent / "changed.csv"
+    changed.write_text(text)
+    assert main(["evaluate", str(tmp_path / "m"), "--dataset", str(changed),
+                 "--out", str(tmp_path / "ev")]) == 0
+    m = json.loads((tmp_path / "ev/metrics.json").read_text())
+    assert m["excluded_rows"] == 1 and m["test_rows"] == 8
+    assert "field/sub0/img10.jpg: unseen" in capsys.readouterr().err
