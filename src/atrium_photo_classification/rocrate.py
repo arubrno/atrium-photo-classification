@@ -78,6 +78,18 @@ class RunCrate:
         digest = hashlib.sha256(data).hexdigest()
         self.input_entity(role, name, digest, len(data), description)
 
+    def input_metadata_set(self, role: str, name: str, count: int,
+                           digest: str, description: str) -> None:
+        """A set of metadata files, by count and one checksum.
+
+        The checksum is the SHA-256 of the sorted lines
+        '<relative path>\t<sha256 of the file>'.
+        """
+        self.inputs.append({
+            "@id": f"#input-{role}", "@type": "Collection",
+            "name": name, "description": description,
+            "collectionSize": count, "sha256": digest})
+
     def input_images(self, count: int, digest: str) -> None:
         """A set of input images: count and checksum, never the images."""
         self.inputs.append({

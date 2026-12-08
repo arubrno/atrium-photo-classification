@@ -42,6 +42,19 @@ def _embed_refs(refs, model_id, crate, strict, a):
     return emb
 
 
+def _read_dataset(path, crate):
+    """Read a dataset and describe it in the crate (never its images)."""
+    manifest = ds.read(path)
+    if manifest.is_directory:
+        crate.input_metadata_set("dataset", Path(path).name,
+                                 len(manifest.metadata_files),
+                                 manifest.sha256(),
+                                 "imagefolder dataset (metadata files)")
+    else:
+        crate.input_file("dataset", path, "dataset manifest")
+    return manifest
+
+
 def _rows_vectors(manifest, rows, embeddings, model_id, crate, a):
     """Vectors of manifest rows, from an embeddings file or the images."""
     if embeddings:
@@ -74,11 +87,10 @@ def cmd_embed(a, out, crate):
 
 
 def cmd_train(a, out, crate):
-    manifest = ds.read(a.dataset)
-    crate.input_file("dataset", a.dataset, "dataset manifest")
+    manifest = _read_dataset(a.dataset, crate)
     rows = manifest.split("train")
     if not rows:
-        raise ToolError("the manifest has no row with split 'train'")
+        raise ToolError("the dataset has no row with split 'train'")
     model_id = a.model
     if a.embeddings:
         declared = em.read(a.embeddings).model_id
@@ -92,9 +104,8 @@ def cmd_train(a, out, crate):
     for k in ("C", "class_weight", "max_iter"):
         crate.param(k, getattr(a, k))
     x = _rows_vectors(manifest, rows, a.embeddings, model_id, crate, a)
-    from .rocrate import sha256_file
     m = mdl.train(x, [r.label for r in rows], model_id, a.C,
-                  a.class_weight, a.max_iter, sha256_file(Path(a.dataset)))
+                  a.class_weight, a.max_iter, manifest.sha256())
     mdl.save(m, out)
     crate.param("categories", m.categories)
     print(f"model with {len(m.categories)} categories trained on "
@@ -134,11 +145,10 @@ def cmd_predict(a, out, crate):
 
 def cmd_evaluate(a, out, crate):
     m = _load_model(a.model_dir, crate)
-    manifest = ds.read(a.dataset)
-    crate.input_file("dataset", a.dataset, "dataset manifest")
+    manifest = _read_dataset(a.dataset, crate)
     rows = manifest.split("test")
     if not rows:
-        raise ToolError("the manifest has no row with split 'test'")
+        raise ToolError("the dataset has no row with split 'test'")
     excluded = [r for r in rows if r.label not in m.categories]
     if excluded:
         print(f"{len(excluded)} test rows have a label the model does not "
@@ -216,7 +226,8 @@ def parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("train", help="train a classifier on a dataset")
     s.add_argument("--dataset", required=True, type=Path,
-                   help="manifest CSV (id, label, split[, weight])")
+                   help="manifest CSV (id, label, split[, weight]) or "
+                   "imagefolder directory (train/, test/, metadata.csv)")
     s.add_argument("--embeddings", type=Path,
                    help="precomputed embeddings instead of the images")
     s.add_argument("--model", help="embedding model when reading images")
@@ -240,7 +251,8 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("evaluate", help="measure a model on the test split")
     s.add_argument("model_dir", type=Path, help="model directory")
     s.add_argument("--dataset", required=True, type=Path,
-                   help="manifest CSV (id, label, split[, weight])")
+                   help="manifest CSV (id, label, split[, weight]) or "
+                   "imagefolder directory (train/, test/, metadata.csv)")
     s.add_argument("--embeddings", type=Path,
                    help="precomputed embeddings instead of the images")
     run_args(s)
