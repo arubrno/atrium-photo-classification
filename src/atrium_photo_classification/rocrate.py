@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import json
 import mimetypes
+import uuid
 from pathlib import Path
 
 from . import NAME, REPOSITORY, __version__
@@ -48,23 +49,34 @@ def _value(v):
 class RunCrate:
     """Collects what a run read, used and wrote, then writes the crate."""
 
-    def __init__(self, command: str, run_dir: Path):
+    def __init__(self, command: str, run_dir: Path | None = None):
         self.command = command
-        self.run_dir = Path(run_dir)
+        self.run_dir = Path(run_dir) if run_dir is not None else None
         self.start = now()
         self.inputs: list[dict] = []
         self.params: list[dict] = []
         self.metrics: list[dict] = []
         self.notes: list[str] = []
 
+    def input_entity(self, role: str, name: str, sha256: str, size: int,
+                     description: str) -> None:
+        """An input described by name, size and precomputed SHA-256."""
+        self.inputs.append({
+            "@id": f"#input-{role}", "@type": "CreativeWork",
+            "name": name, "description": description,
+            "sha256": sha256, "contentSize": str(size)})
+
     def input_file(self, role: str, path: Path, description: str) -> None:
         """An input file outside the run directory, by name and checksum."""
         path = Path(path)
-        self.inputs.append({
-            "@id": f"#input-{role}", "@type": "CreativeWork",
-            "name": path.name, "description": description,
-            "sha256": sha256_file(path),
-            "contentSize": str(path.stat().st_size)})
+        self.input_entity(role, path.name, sha256_file(path),
+                          path.stat().st_size, description)
+
+    def input_bytes(self, role: str, name: str, data: bytes,
+                    description: str) -> None:
+        """An in-memory input payload described by name, size and SHA-256."""
+        digest = hashlib.sha256(data).hexdigest()
+        self.input_entity(role, name, digest, len(data), description)
 
     def input_images(self, count: int, digest: str) -> None:
         """A set of input images: count and checksum, never the images."""
@@ -89,7 +101,31 @@ class RunCrate:
     def note(self, text: str) -> None:
         self.notes.append(text)
 
+    def _tool_entity(self) -> dict:
+        return {"@id": TOOL_ID, "@type": "SoftwareApplication", "name": NAME,
+                "softwareVersion": __version__, "url": REPOSITORY}
+
+    def create_action(self, error: str | None = None) -> dict:
+        """Self-contained CreateAction with inlined entities (no disk I/O)."""
+        action = {
+            "@id": f"urn:uuid:{uuid.uuid4()}",
+            "@type": "CreateAction",
+            "name": f"{NAME} {self.command}",
+            "instrument": self._tool_entity(),
+            "object": [dict(e) for e in self.inputs]
+            + [dict(e) for e in self.params],
+            "startTime": self.start, "endTime": now(),
+            "actionStatus": {"@id": FAILED if error else COMPLETED}}
+        if self.metrics:
+            action["result"] = [dict(e) for e in self.metrics]
+        if error:
+            action["error"] = error
+        if self.notes:
+            action["description"] = " ".join(self.notes)
+        return action
+
     def _files(self) -> list[dict]:
+        assert self.run_dir is not None
         out = []
         for p in sorted(self.run_dir.rglob("*")):
             if not p.is_file() or p.name == METADATA:
@@ -105,6 +141,8 @@ class RunCrate:
         return out
 
     def write(self, error: str | None = None) -> Path:
+        if self.run_dir is None:
+            raise ValueError("run_dir is required to write an RO-Crate")
         files = self._files()
         ref = lambda es: [{"@id": e["@id"]} for e in es]  # noqa: E731
         action = {
@@ -131,8 +169,7 @@ class RunCrate:
              "hasPart": ref(files), "mentions": {"@id": ACTION_ID}},
             {"@id": PROFILE, "@type": ["CreativeWork", "Profile"],
              "name": "Process Run Crate", "version": "0.5"},
-            {"@id": TOOL_ID, "@type": "SoftwareApplication", "name": NAME,
-             "softwareVersion": __version__, "url": REPOSITORY},
+            self._tool_entity(),
             action, *files, *self.inputs, *self.params, *self.metrics]
         path = self.run_dir / METADATA
         path.write_text(json.dumps({"@context": CONTEXT, "@graph": graph},

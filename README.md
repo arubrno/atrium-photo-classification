@@ -37,8 +37,9 @@ one `CreateAction` with the tool version, inputs, outputs and metrics.
 ## Usage
 
 ```sh
-pip install 'atrium-photo-classification[embed]'   # with CLIP (torch)
-pip install atrium-photo-classification            # from embeddings only
+pip install 'atrium-photo-classification[embed]'    # with CLIP (torch)
+pip install 'atrium-photo-classification[service]'  # with HTTP API (FastAPI)
+pip install atrium-photo-classification             # from embeddings only
 ```
 
 Every command writes into its own run directory (`--out`), together with
@@ -117,6 +118,71 @@ the input files by name and SHA-256, the written files, the metrics of
 entity with its size and a checksum; individual images are never listed,
 so a crate can be shared without the data. A failed run still writes its
 crate, with the error.
+
+## Docker and HTTP API
+
+One multi-stage `Dockerfile` builds two images, each published to GHCR in
+CPU (`:<version>`) and CUDA (`:<version>-cuda`) variants:
+
+| image | stage | entry point | purpose |
+|---|---|---|---|
+| `ghcr.io/arubrno/atrium-photo-classification:<version>` | `base` | `atrium-photo-classification` | batch CLI |
+| `ghcr.io/arubrno/atrium-photo-classification-api:<version>` | `api` | `python -m atrium_photo_classification.service` | HTTP service |
+
+No weights are baked into the images. Both CLIP and the trained classifier
+are cached in `/cache/huggingface` (`hf-cache` volume).
+
+Copy `.env.example` to `.env` to choose CPU or GPU (`TORCH_INDEX_URL`,
+`IMAGE_TAG_SUFFIX`, `COMPOSE_FILE`, `DEVICE`) and configure the classifier
+via `MODEL_DIR` (local directory mounted under `/models`) or `MODEL_REPO`
+(with optional `MODEL_REVISION`):
+
+```sh
+cp .env.example .env
+# Edit .env: set MODEL_DIR or MODEL_REPO (and GPU preset if using NVIDIA)
+docker compose --profile api up -d
+until curl -fsS localhost:8000/ready; do sleep 5; done
+curl -sS -X POST localhost:8000/predict -F "files=@photo.jpg"
+```
+
+Batch CLI runs use the `classify` service:
+
+```sh
+docker compose run --rm classify predict /models/my-model /data/photos \
+    --out /runs/pred
+```
+
+### HTTP endpoints
+
+| method | path | behaviour |
+|---|---|---|
+| `GET` | `/health` | liveness; 200 while the process runs |
+| `GET` | `/ready` | 503 until classifier and CLIP are loaded, then 200 |
+| `GET` | `/info` | tool version, embedding model, categories, device and limits |
+| `POST` | `/predict` | multipart `files` (images) or `embeddings` (Parquet) -> JSON |
+
+`POST /predict` returns `predictions` (sorted by `id`, with `category`,
+`confidence` and `probabilities` for all categories) and `paradata` (a
+self-contained Process Run Crate `CreateAction` with inlined `instrument`
+and `object` entities). The service writes nothing on the server.
+
+### Service environment variables
+
+| variable | default | notes |
+|---|---|---|
+| `MODEL_DIR` | *(unset)* | local trained model directory (overrides `MODEL_REPO`) |
+| `MODEL_REPO` | *(unset)* | Hugging Face Hub repository with `model.json` and `weights.npz` |
+| `MODEL_REVISION` | *(unset)* | optional Hub branch, tag or commit |
+| `PORT` | `8000` | HTTP listen port and container healthcheck port |
+| `DEVICE` | `auto` | `auto`, `cpu` or `cuda` |
+| `PRECISION` | `fp32` | `fp32` or `fp16` (`fp16` requires CUDA) |
+| `BATCH_SIZE` | `32` | embedding batch size |
+| `MAX_UPLOAD_MB` | `50` | maximum total uploaded payload per request (over -> 413) |
+| `MAX_IMAGES` | `100` | maximum image files per request (over -> 413) |
+
+Startup fails immediately if neither `MODEL_DIR` nor `MODEL_REPO` is set.
+Oversized requests return 413, invalid images or mismatched embeddings
+return 422, and calls before readiness return 503.
 
 ## What does not belong here
 

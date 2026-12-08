@@ -1,0 +1,153 @@
+name: Docker Build & Test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install package with test and service extras
+        run: pip install '.[test,service]'
+      - name: Run pytest
+        run: pytest
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cpu
+            target: base
+            image_name: atrium-photo-classification
+            torch_index_url: https://download.pytorch.org/whl/cpu
+            tag_suffix: ""
+          - variant: cpu
+            target: api
+            image_name: atrium-photo-classification-api
+            torch_index_url: https://download.pytorch.org/whl/cpu
+            tag_suffix: ""
+          - variant: cuda
+            target: base
+            image_name: atrium-photo-classification
+            torch_index_url: https://download.pytorch.org/whl/cu126
+            tag_suffix: "-cuda"
+          - variant: cuda
+            target: api
+            image_name: atrium-photo-classification-api
+            torch_index_url: https://download.pytorch.org/whl/cu126
+            tag_suffix: "-cuda"
+
+    steps:
+      - name: Free runner disk space for CUDA build
+        if: matrix.variant == 'cuda'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "owner=${owner}" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver="ci"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          load: true
+          tags: local/${{ matrix.image_name }}:ci
+          build-args: |
+            TORCH_INDEX_URL=${{ matrix.torch_index_url }}
+          cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}-${{ matrix.target }}
+
+      - name: Smoke test base image
+        if: matrix.target == 'base'
+        run: |
+          IMG="local/${{ matrix.image_name }}:ci"
+          docker run --rm "$IMG" --version
+          uid=$(docker run --rm --entrypoint id "$IMG" -u)
+          test "$uid" != "0"
+          docker run --rm --entrypoint python "$IMG" \
+            -c "import torch, open_clip; print(torch.__version__)"
+
+      - name: Smoke test api image
+        if: matrix.target == 'api'
+        run: |
+          IMG="local/${{ matrix.image_name }}:ci"
+          uid=$(docker run --rm --entrypoint id "$IMG" -u)
+          test "$uid" != "0"
+          # Missing MODEL_DIR / MODEL_REPO must fail fast with non-zero status
+          if docker run --rm "$IMG" 2>err.txt; then
+            echo "expected startup failure without model config" >&2
+            exit 1
+          fi
+          grep -q "MODEL_DIR or MODEL_REPO" err.txt
+          # Start with a dummy mounted model dir and check /health + SIGTERM
+          mkdir -p /tmp/smoke-model
+          cid=$(docker run -d -p 18000:8000 \
+            -e DEVICE=cpu \
+            -e MODEL_DIR=/models \
+            -v /tmp/smoke-model:/models:ro \
+            "$IMG")
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18000/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:18000/health
+          docker exec "$cid" python -m atrium_photo_classification.service.healthcheck
+          docker stop -t 10 "$cid"
+
+      - name: Log in to GHCR
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish image to GHCR
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          push: true
+          tags: ghcr.io/${{ steps.meta.outputs.owner }}/${{ matrix.image_name }}:${{ steps.meta.outputs.version }}${{ matrix.tag_suffix }}
+          build-args: |
+            TORCH_INDEX_URL=${{ matrix.torch_index_url }}
+          cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.target }}

@@ -131,6 +131,25 @@ class Embedded:
     failed: list[tuple[str, str]] | None = None  # (id, reason)
 
 
+def embed_loaded(items: list[tuple[str, object, str]], embedder: Embedder,
+                 batch_size: int = BATCH) -> Embedded:
+    """Embed already-decoded (id, image, sha256) items in batches."""
+    if batch_size < 1:
+        raise ToolError(f"batch size must be at least 1, got {batch_size}")
+    ids, vecs, digests = [], [], {}
+    for start in range(0, len(items), batch_size):
+        chunk = items[start:start + batch_size]
+        vecs.append(np.asarray(embedder.embed([im for _, im, _ in chunk]),
+                               dtype=np.float32))
+        for item_id, _, digest in chunk:
+            ids.append(item_id)
+            digests[item_id] = digest
+    x = (np.concatenate(vecs) if vecs
+         else np.zeros((0, embedder.dimension), np.float32))
+    return Embedded(ids, normalize(x), embedder.model_id,
+                    set_digest(digests), [])
+
+
 def embed_images(refs: list[ImageRef], embedder: Embedder,
                  batch_size: int = BATCH) -> Embedded:
     """Embed readable images; unreadable ones are collected, not fatal."""
@@ -179,27 +198,43 @@ def write(path: Path, emb: Embedded) -> None:
     pq.write_table(table, path)
 
 
+def _parse_table(table: pa.Table, source: str) -> Embedded:
+    if not {"id", "embedding"} <= set(table.column_names):
+        raise ToolError(f"{source}: columns 'id' and 'embedding' required")
+    meta = table.schema.metadata or {}
+    model = meta.get(KEY_MODEL, b"").decode()
+    ids = table.column("id").to_pylist()
+    if len(set(ids)) != len(ids):
+        raise ToolError(f"{source}: duplicate ids")
+    rows = table.column("embedding").to_pylist()
+    if rows and len({len(r) for r in rows}) != 1:
+        raise ToolError(f"{source}: vectors of different lengths")
+    x = np.asarray(rows, dtype=np.float32).reshape(len(rows), -1)
+    if KEY_DIM in meta and rows and int(meta[KEY_DIM]) != x.shape[1]:
+        raise ToolError(f"{source}: declared dimension {meta[KEY_DIM]!r} "
+                        f"differs from the vectors ({x.shape[1]})")
+    return Embedded(ids, normalize(x), model)
+
+
 def read(path: Path) -> Embedded:
     """Read an embeddings file; vectors come back unit length."""
     path = Path(path)
     if not path.is_file():
         raise ToolError(f"embeddings file {path} not found")
-    table = pq.read_table(path)
-    if not {"id", "embedding"} <= set(table.column_names):
-        raise ToolError(f"{path}: columns 'id' and 'embedding' required")
-    meta = table.schema.metadata or {}
-    model = meta.get(KEY_MODEL, b"").decode()
-    ids = table.column("id").to_pylist()
-    if len(set(ids)) != len(ids):
-        raise ToolError(f"{path}: duplicate ids")
-    rows = table.column("embedding").to_pylist()
-    if rows and len({len(r) for r in rows}) != 1:
-        raise ToolError(f"{path}: vectors of different lengths")
-    x = np.asarray(rows, dtype=np.float32).reshape(len(rows), -1)
-    if KEY_DIM in meta and rows and int(meta[KEY_DIM]) != x.shape[1]:
-        raise ToolError(f"{path}: declared dimension {meta[KEY_DIM]!r} "
-                        f"differs from the vectors ({x.shape[1]})")
-    return Embedded(ids, normalize(x), model)
+    try:
+        table = pq.read_table(path)
+    except (pa.ArrowInvalid, OSError) as e:
+        raise ToolError(f"{path}: invalid Parquet file: {e}") from None
+    return _parse_table(table, str(path))
+
+
+def read_bytes(data: bytes, source: str = "embeddings.parquet") -> Embedded:
+    """Read embeddings from raw Parquet bytes; vectors come back unit length."""
+    try:
+        table = pq.read_table(pa.BufferReader(data))
+    except (pa.ArrowInvalid, OSError) as e:
+        raise ToolError(f"{source}: invalid Parquet file: {e}") from None
+    return _parse_table(table, source)
 
 
 def check_model(emb: Embedded, expected: str, source: str) -> None:

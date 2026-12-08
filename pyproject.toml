@@ -22,7 +22,13 @@ dependencies = [
 
 [project.optional-dependencies]
 embed = ["torch>=2.2", "open_clip_torch>=2.24", "transformers>=4.40"]
-test = ["pytest>=8"]
+service = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "python-multipart>=0.0.9",
+  "huggingface-hub>=0.23",
+]
+test = ["pytest>=8", "httpx>=0.27"]
 
 [project.urls]
 Repository = "https://github.com/arubrno/atrium-photo-classification"

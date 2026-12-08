@@ -1,0 +1,42 @@
+services:
+  classify:
+    image: ghcr.io/arubrno/atrium-photo-classification:${IMAGE_VERSION:-dev}${IMAGE_TAG_SUFFIX:-}
+    user: "${ATRIUM_UID:-10001}:0"
+    build:
+      context: .
+      target: base
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    environment:
+      HF_HOME: /cache/huggingface
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ./data:/data
+      - ./models:/models
+      - ./runs:/runs
+      - hf-cache:/cache/huggingface
+
+  api:
+    profiles: ["api"]
+    image: ghcr.io/arubrno/atrium-photo-classification-api:${IMAGE_VERSION:-dev}${IMAGE_TAG_SUFFIX:-}
+    user: "${ATRIUM_UID:-10001}:0"
+    build:
+      context: .
+      target: api
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HF_HOME: /cache/huggingface
+      PORT: ${PORT:-8000}
+    ports:
+      - "${PORT:-8000}:${PORT:-8000}"
+    volumes:
+      - ./models:/models:ro
+      - hf-cache:/cache/huggingface
+    stop_grace_period: 30s
+
+volumes:
+  hf-cache:

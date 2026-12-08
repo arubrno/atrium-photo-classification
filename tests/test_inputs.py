@@ -91,3 +91,28 @@ def test_manifest_errors(tmp_path, content, message):
     p.write_text(content)
     with pytest.raises(ToolError, match=message):
         ds.read(p)
+
+
+def test_decode_and_embed_loaded(tmp_path, dataset):
+    from atrium_photo_classification import images as im_mod
+    p1 = dataset.parent / "field/sub0/img00.png"
+    p2 = dataset.parent / "object/sub1/img01.jpg"
+    im1, d1 = im_mod.decode(p1.read_bytes())
+    im2, d2 = im_mod.decode(p2.read_bytes())
+    assert im1.mode == "RGB" and len(d1) == 64
+    emb = em.embed_loaded([("a.png", im1, d1), ("b.jpg", im2, d2)],
+                          em.get_embedder(FAKE), batch_size=1)
+    assert emb.ids == ["a.png", "b.jpg"]
+    assert emb.vectors.shape == (2, 12)
+    assert emb.image_digest == im_mod.set_digest({"a.png": d1, "b.jpg": d2})
+
+
+def test_read_bytes_parquet_and_invalid(tmp_path):
+    x = np.array([[3, 4, 0], [0, 0, 2]], np.float32)
+    p = tmp_path / "e.parquet"
+    em.write(p, em.Embedded(["a", "b"], x, "fake:x"))
+    e = em.read_bytes(p.read_bytes(), "upload.parquet")
+    assert e.ids == ["a", "b"] and e.model_id == "fake:x"
+    np.testing.assert_allclose(e.vectors, [[.6, .8, 0], [0, 0, 1]])
+    with pytest.raises(ToolError, match="invalid Parquet"):
+        em.read_bytes(b"not parquet", "bad.parquet")

@@ -103,3 +103,31 @@ def test_failed_run_writes_crate(tmp_path):
     _, g = check_crate(run)
     assert g["#run"]["actionStatus"]["@id"].endswith("FailedActionStatus")
     assert "missing column 'split'" in g["#run"]["error"]
+
+
+def test_in_memory_create_action_and_format_rows(tmp_path):
+    import numpy as np
+    from atrium_photo_classification import predict as pr
+    from atrium_photo_classification.rocrate import RunCrate
+
+    rows = pr.format_rows(["b.jpg", "a.jpg"],
+                          np.array([[0.2, 0.8], [0.7, 0.3]]),
+                          ["field", "object"])
+    assert [r["id"] for r in rows] == ["a.jpg", "b.jpg"]
+    assert rows[0]["category"] == "field"
+    assert rows[0]["confidence"] == pytest.approx(0.7)
+    assert list(rows[0]["probabilities"].keys()) == ["field", "object"]
+
+    crate = RunCrate("predict")
+    crate.input_bytes("embeddings", "e.parquet", b"abc", "embeddings file")
+    crate.param("embedding_model", FAKE)
+    action = crate.create_action()
+    assert action["@type"] == "CreateAction"
+    assert action["@id"].startswith("urn:uuid:")
+    assert action["instrument"]["@type"] == "SoftwareApplication"
+    assert action["actionStatus"]["@id"].endswith("CompletedActionStatus")
+    objs = {o["@id"]: o for o in action["object"]}
+    assert objs["#input-embeddings"]["contentSize"] == "3"
+    assert len(objs["#input-embeddings"]["sha256"]) == 64
+    assert objs["#param-embedding_model"]["value"] == FAKE
+    assert not any(tmp_path.iterdir())
