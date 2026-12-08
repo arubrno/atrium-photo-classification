@@ -75,3 +75,29 @@ def dataset(tmp_path):
         w.writeheader()
         w.writerows(rows)
     return manifest
+
+
+@pytest.fixture
+def imagefolder(tmp_path):
+    """The same three colour categories as a Hugging Face imagefolder.
+
+    train/ and test/ with one metadata.csv each; extra columns license
+    and rights_holder; images nested two levels below the split.
+    """
+    rnd = random.Random(2)
+    root = tmp_path / "hf"
+    for split, ns in (("train", range(9)), ("test", range(9, 12))):
+        rows = []
+        for cat, colour in COLOURS.items():
+            for n in ns:
+                rel = f"{cat[0]}{n % 2}/{cat}-{n:02d}.png"
+                make_image(root / split / rel, colour, rnd)
+                rows.append({"file_name": rel, "label": cat,
+                             "license": "CC BY 4.0",
+                             "rights_holder": "Example Institute"})
+        with open(root / split / "metadata.csv", "w", newline="",
+                  encoding="utf-8") as f:
+            w = csv.DictWriter(f, list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+    return root

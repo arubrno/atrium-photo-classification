@@ -83,22 +83,37 @@ and the run crate records the batch size and the precision.
 
 ### Formats
 
-- **Dataset manifest:** CSV with `id`, `label`, `split` (`train` or
-  `test`) and optionally `weight` (used only by `evaluate`). `id` is the
-  image path relative to the manifest. The split is part of the dataset;
-  the tool does not split.
+- **Dataset:** `--dataset` takes one of two forms; either way the
+  split is part of the dataset and the tool does not split.
+  - *Manifest:* CSV with `id`, `label`, `split` (`train` or `test`) and
+    optionally `weight` (used only by `evaluate`). `id` is the image
+    path relative to the manifest.
+  - *Imagefolder:* a directory in the
+    [Hugging Face imagefolder](https://huggingface.co/docs/datasets/image_dataset#imagefolder)
+    layout: images under `train/` and `test/`, described by
+    `metadata.csv` at the root or directly in a split directory, with
+    `file_name` (relative to that metadata file), `label` and
+    optionally `weight`; other columns (for example `license`,
+    `rights_holder`) are ignored. The id of an image is its path
+    relative to the directory (`train/…`), the same id that `embed`
+    gives for that directory. Only `metadata.csv` and the splits `train`
+    and `test` are supported. A dataset on the Hub is downloaded first:
+    `hf download <repo> --repo-type dataset --local-dir ds`.
 - **Embeddings:** Parquet with `id` (string) and `embedding` (list of
   float32); the schema metadata declares `embedding_model`, `dimension`
   and `normalized`. Files written by other means are accepted if they
   declare the model.
 - **Model:** a run directory of `train` with `model.json` (embedding
   model, categories, classifier parameters, checksum of the training
-  manifest) and `weights.npz` (plain arrays; loading runs no code).
+  dataset in `training_manifest_sha256`) and `weights.npz` (plain
+  arrays; loading runs no code). The checksum is that of the manifest
+  file, or for an imagefolder the SHA-256 of the sorted lines
+  `<path>\t<sha256>` of its metadata files.
 - **Predictions:** CSV with `id`, `category`, `confidence` and
   `p:<category>` for every category of the model, sorted by `id`.
   `evaluate` adds the true `label` after `id` and writes `metrics.json`
   (accuracy, per-category precision, recall, F1, macro averages,
-  confusion matrix; also weighted when the manifest has `weight`).
+  confusion matrix; also weighted when the dataset has `weight`).
 
 ### Embeddings must match the classifier
 
@@ -115,7 +130,8 @@ The crate of a run (RO-Crate 1.2, Process Run Crate 0.5) holds one
 versions of torch, open_clip and transformers when images are embedded),
 the input files by name and SHA-256, the written files, the metrics of
 `evaluate`, start and end time and status. A set of input images is one
-entity with its size and a checksum; individual images are never listed,
+entity with its size and a checksum, and so is a dataset directory (its
+metadata files); individual images are never listed,
 so a crate can be shared without the data. A failed run still writes its
 crate, with the error.
 
