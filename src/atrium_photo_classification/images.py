@@ -56,13 +56,17 @@ def discover(args: list[str]) -> list[ImageRef]:
     return refs
 
 
-def load(path: Path) -> tuple[Image.Image, str]:
-    """Decode an image as RGB; return it with the SHA-256 of the file."""
-    data = Path(path).read_bytes()
+def decode(data: bytes) -> tuple[Image.Image, str]:
+    """Decode image bytes as RGB; return the image and SHA-256 of the bytes."""
     digest = hashlib.sha256(data).hexdigest()
     with Image.open(io.BytesIO(data)) as im:
         im.load()
         return im.convert("RGB"), digest
+
+
+def load(path: Path) -> tuple[Image.Image, str]:
+    """Decode an image file as RGB; return it with the SHA-256 of the file."""
+    return decode(Path(path).read_bytes())
 
 
 def set_digest(digests: dict[str, str]) -> str:

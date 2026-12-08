@@ -1,0 +1,24 @@
+# GPU overlay for docker-compose.yml (requires NVIDIA Container Toolkit
+# and a CUDA-enabled image). Enable via COMPOSE_FILE in .env.
+services:
+  classify:
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: ["gpu"]
+
+  api:
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: ["gpu"]
