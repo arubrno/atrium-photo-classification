@@ -100,6 +100,14 @@ class RunCrate:
                            "'<id>\\t<sha256 of the file>'.",
             "collectionSize": count, "sha256": digest})
 
+    def decoding_warnings(self, warnings) -> None:
+        """Number of images per decoding warning code, never the ids."""
+        ids_by_code: dict[str, set[str]] = {}
+        for image_id, code, _ in warnings or []:
+            ids_by_code.setdefault(code, set()).add(image_id)
+        for code in sorted(ids_by_code):
+            self.param(f"decoding_warnings:{code}", len(ids_by_code[code]))
+
     def param(self, name: str, value) -> None:
         self.params.append({"@id": f"#param-{name}",
                             "@type": "PropertyValue",

@@ -2,9 +2,12 @@
 
 import hashlib
 import io
+import warnings as warnings_module
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
+import numpy as np
 from PIL import Image
 
 from .errors import ToolError
@@ -56,16 +59,91 @@ def discover(args: list[str]) -> list[ImageRef]:
     return refs
 
 
-def decode(data: bytes) -> tuple[Image.Image, str]:
-    """Decode image bytes as RGB; return the image and SHA-256 of the bytes."""
+class Decoded(NamedTuple):
+    """A decoded image with the SHA-256 of its bytes and its warnings."""
+    image: Image.Image      # 8-bit RGB
+    sha256: str
+    warnings: list[tuple[str, str]]   # (code, message)
+
+
+_HIGH_INT = {"I;16", "I;16B", "I;16L", "I;16N", "I"}
+
+
+def _source_bits(im: Image.Image, data: bytes) -> int:
+    """Bits per sample in the file, where Pillow already reduced them."""
+    if im.format == "TIFF":
+        bps = im.tag_v2.get(258) if hasattr(im, "tag_v2") else None
+        if isinstance(bps, tuple):
+            return max(bps) if bps else 8
+        return int(bps) if bps else 8
+    if im.format == "PNG" and len(data) > 24:
+        return data[24]    # IHDR bit depth
+    return 8
+
+
+def _to_8bit(im: Image.Image, data: bytes
+             ) -> tuple[Image.Image, list[tuple[str, str]]]:
+    warnings: list[tuple[str, str]] = []
+    frames = getattr(im, "n_frames", 1)
+    if frames > 1:
+        im.seek(0)
+        warnings.append(("first-frame-only",
+                         f"the file has {frames} frames; only the first "
+                         f"is used"))
+    im.load()
+    mode = im.mode
+    if mode in _HIGH_INT:
+        a = np.asarray(im).astype(np.int64)
+        clipped = mode == "I" and (a.min() < 0 or a.max() > 65535)
+        a = np.clip(a, 0, 65535)
+        im = Image.fromarray(np.rint(a / 257).astype(np.uint8), "L")
+        msg = f"{mode} image scaled linearly from 0-65535 to 0-255"
+        if clipped:
+            msg += "; values outside 0-65535 were limited"
+        warnings.append(("bit-depth-reduced", msg))
+    elif mode == "F":
+        a = np.asarray(im, dtype=np.float64)
+        lo, hi = float(np.nanmin(a)), float(np.nanmax(a))
+        if hi > lo:
+            a = (np.nan_to_num(a, nan=lo) - lo) / (hi - lo) * 255
+        else:
+            a = np.zeros_like(a)
+        im = Image.fromarray(np.rint(a).astype(np.uint8), "L")
+        warnings.append(("float-rescaled",
+                         f"floating-point image rescaled from "
+                         f"{lo:g}-{hi:g} to 0-255"))
+    else:
+        bits = _source_bits(im, data)
+        if bits > 8:
+            warnings.append(("bit-depth-reduced",
+                             f"{bits}-bit samples reduced to 8 bits"))
+        if mode == "CMYK":
+            warnings.append(("cmyk-uncalibrated",
+                             "CMYK converted to RGB without colour "
+                             "management"))
+        if "A" in im.getbands() or "transparency" in im.info:
+            warnings.append(("alpha-dropped",
+                             "alpha channel or transparency discarded"))
+    with warnings_module.catch_warnings():
+        # Pillow's own notice on palette transparency; reported above.
+        warnings_module.simplefilter("ignore", UserWarning)
+        return im.convert("RGB"), warnings
+
+
+def decode(data: bytes) -> Decoded:
+    """Decode image bytes as 8-bit RGB without clipping high bit depths.
+
+    Returns the image, the SHA-256 of the bytes and the conversions that
+    changed or may have changed what the model sees, as (code, message).
+    """
     digest = hashlib.sha256(data).hexdigest()
     with Image.open(io.BytesIO(data)) as im:
-        im.load()
-        return im.convert("RGB"), digest
+        rgb, warnings = _to_8bit(im, data)
+    return Decoded(rgb, digest, warnings)
 
 
-def load(path: Path) -> tuple[Image.Image, str]:
-    """Decode an image file as RGB; return it with the SHA-256 of the file."""
+def load(path: Path) -> Decoded:
+    """Decode an image file as 8-bit RGB (see ``decode``)."""
     return decode(Path(path).read_bytes())
 
 

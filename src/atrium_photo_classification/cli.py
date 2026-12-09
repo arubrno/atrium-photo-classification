@@ -32,6 +32,7 @@ def _embed_refs(refs, model_id, crate, strict, a):
         crate.param(f"{k}_version", v)
     emb = em.embed_images(refs, embedder, a.batch_size)
     crate.input_images(len(refs), emb.image_digest)
+    crate.decoding_warnings(emb.warnings)
     if emb.failed:
         crate.note(f"{len(emb.failed)} of {len(refs)} images could not "
                    f"be read.")
