@@ -2,7 +2,6 @@
 
 Coarse content classification of archaeological photographs. The tool
 takes photos and returns a category with a confidence for each of them.
-Nothing more, nothing less.
 
 It computes CLIP image embeddings and classifies them with a trained
 linear classifier. The categories are those of the model you use; the
