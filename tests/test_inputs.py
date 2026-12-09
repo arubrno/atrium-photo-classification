@@ -23,6 +23,21 @@ def test_discover_nested_and_list(tmp_path, dataset):
         == ["img00.png"]
 
 
+def test_discover_skips_hidden_entries(tmp_path, dataset):
+    src = dataset.parent / "field/sub0/img00.png"
+    root = tmp_path / "photos"
+    for rel in ("a.png", "sub/b.png", ".hidden.png", ".cache/c.png",
+                "sub/.git/d.png"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(src.read_bytes())
+    assert [r.id for r in discover([str(root)])] == ["a.png", "sub/b.png"]
+    # explicit paths are used as given
+    assert [r.id for r in discover([str(root / ".hidden.png")])] \
+        == [".hidden.png"]
+    # a hidden directory above the scanned root does not matter
+    assert len(discover([str(root / ".cache")])) == 1
+
+
 def test_discover_duplicate_ids(dataset):
     root = dataset.parent
     with pytest.raises(ToolError, match="duplicate image id"):

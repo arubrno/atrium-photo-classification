@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 import warnings as warnings_module
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,20 @@ from .errors import ToolError
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"}
 
 
+def visible_files(root: Path) -> list[Path]:
+    """Files below root, sorted, without hidden entries.
+
+    A file is left out when its name or the name of any directory between
+    root and the file starts with '.'; hidden directories are not entered.
+    The root itself may be hidden.
+    """
+    found: list[Path] = []
+    for top, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        found.extend(Path(top) / f for f in files if not f.startswith("."))
+    return sorted(found)
+
+
 @dataclass(frozen=True)
 class ImageRef:
     id: str     # POSIX path relative to the input root
@@ -23,6 +38,9 @@ class ImageRef:
 
 def discover(args: list[str]) -> list[ImageRef]:
     """Images from files, directories (recursive) and @list files.
+
+    Directory scans skip hidden files and directories (see
+    visible_files); explicitly given files and list entries are kept.
 
     A file's id is its name, a file inside a directory gets its path
     relative to that directory, a path in a list file keeps the path as
@@ -42,8 +60,8 @@ def discover(args: list[str]) -> list[ImageRef]:
             continue
         p = Path(a)
         if p.is_dir():
-            for f in sorted(p.rglob("*")):
-                if f.is_file() and f.suffix.lower() in EXTENSIONS:
+            for f in visible_files(p):
+                if f.suffix.lower() in EXTENSIONS:
                     refs.append(ImageRef(f.relative_to(p).as_posix(), f))
         elif p.is_file():
             refs.append(ImageRef(p.name, p))

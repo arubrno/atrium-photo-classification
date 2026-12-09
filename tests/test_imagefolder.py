@@ -27,6 +27,18 @@ def test_per_split_metadata(imagefolder):
     assert len(m.metadata_files) == 2
 
 
+def test_hidden_entries_ignored(imagefolder):
+    before = ds.read(imagefolder)
+    cache = imagefolder / ".cache/huggingface/download"
+    write(cache / "test/metadata.csv.lock", "")
+    write(cache / "train/metadata.csv.metadata", "x\n")
+    write(cache / "train/metadata.csv", "file_name,label\n")
+    after = ds.read(imagefolder)
+    assert [r.id for r in after.rows] == [r.id for r in before.rows]
+    assert after.metadata_files == before.metadata_files
+    assert after.sha256() == before.sha256()
+
+
 def test_root_metadata_and_weight(tmp_path):
     write(tmp_path / "metadata.csv",
           "file_name,label,weight,license\n"
