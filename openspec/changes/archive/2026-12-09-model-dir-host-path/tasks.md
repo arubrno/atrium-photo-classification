@@ -34,7 +34,7 @@
   project appears as read-only `/model` with `MODEL_DIR=/model` and the
   service looks for `/model/model.json`, and that with only `MODEL_REPO` the
   service gets an empty `MODEL_DIR` and resolves the Hub repository.
-- [ ] 3.4 On the deployment server, with `MODEL_DIR` set to the host path of
+- [x] 3.4 On the deployment server, with `MODEL_DIR` set to the host path of
   the trained model, check that `/ready` returns 200 and `/info` lists the
   model's categories.
 - [x] 3.2 Set `MODEL_DIR` to a non-existent path and check that `up` fails
