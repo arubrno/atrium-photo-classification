@@ -12,6 +12,10 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # The Python version of the image is chosen by hand (tests run on 3.11).
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: pip
     directory: /
