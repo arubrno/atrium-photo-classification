@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .errors import ToolError
+from .images import visible_files
 from .rocrate import sha256_file
 
 REQUIRED = ("id", "label", "split")
@@ -107,10 +108,14 @@ def read_manifest(path: Path) -> Manifest:
 
 
 def _metadata_files(root: Path) -> list[Path]:
-    """metadata.csv at the root and in the split directories, nowhere else."""
+    """metadata.csv at the root and in the split directories, nowhere else.
+
+    Hidden files and directories (such as the .cache/ that
+    `hf download --local-dir` leaves) are ignored.
+    """
     allowed = {root / METADATA} | {root / s / METADATA for s in SPLITS}
-    for p in sorted(root.rglob("metadata.*")):
-        if not p.is_file():
+    for p in visible_files(root):
+        if not p.name.startswith("metadata."):
             continue
         if p.name != METADATA:
             raise ToolError(f"{p}: only {METADATA} is supported as "

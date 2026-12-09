@@ -58,11 +58,12 @@ hf download arubrno/atrium-photo-classification-coarse \
 atrium-photo-classification predict models/coarse photos/ --out runs/pred
 ```
 
-Inputs are image files, directories (searched recursively) or
-`@list.txt` with one path per line. `runs/pred/predictions.csv` has one
-row per image: `id` (its path, relative to an input directory),
-`category`, `confidence` (the probability of that category) and
-`p:<category>` for every category of the model.
+Inputs are image files, directories (searched recursively, skipping
+hidden files and directories) or `@list.txt` with one path per line.
+`runs/pred/predictions.csv` has one row per image: `id` (its path,
+relative to an input directory), `category`, `confidence` (the
+probability of that category) and `p:<category>` for every category of
+the model.
 
 Confidence lets you trade coverage for accuracy: keep confident
 predictions and review the rest by hand. The model card shows the
@@ -104,7 +105,9 @@ The CLIP model is `open_clip:<name>/<pretrained>`, as listed by
 ### Datasets
 
 `--dataset` takes one of two forms. Either way the split is part of
-the dataset; the tool does not split.
+the dataset; the tool does not split. Hidden files and directories in a
+dataset directory (such as the `.cache/` that `hf download --local-dir`
+leaves) are ignored.
 
 - **Imagefolder:** a directory in the
   [Hugging Face imagefolder](https://huggingface.co/docs/datasets/image_dataset#imagefolder)
