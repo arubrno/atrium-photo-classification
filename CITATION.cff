@@ -15,6 +15,7 @@ authors:
       Czech Academy of Sciences, Institute of Archaeology,
       Brno
     orcid: 'https://orcid.org/0009-0002-8856-2501'
+doi: 10.5281/zenodo.25021554
 repository-code: 'https://github.com/arubrno/atrium-photo-classification'
 abstract: >-
   Coarse content classification of archaeological
