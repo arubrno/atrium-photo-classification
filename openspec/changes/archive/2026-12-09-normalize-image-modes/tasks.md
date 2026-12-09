@@ -39,6 +39,6 @@
   README matches the specs
 - [x] 4.2 Run the full test suite and `openspec validate
   normalize-image-modes --strict`; both pass
-- [ ] 4.3 After deployment, send a generated 16-bit greyscale gradient to
+- [x] 4.3 After deployment, send a generated 16-bit greyscale gradient to
   the running service and check that its prediction equals that of the
   8-bit version and that `warnings` contains `bit-depth-reduced`
