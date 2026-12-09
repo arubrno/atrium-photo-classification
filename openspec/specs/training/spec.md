@@ -25,7 +25,10 @@ path relative to the directory of that metadata file) and `label`, and
 optionally `weight` with the same meaning as in a manifest; other
 columns SHALL be ignored. The image id SHALL be the image path relative
 to the dataset directory, with `/` as separator, and the split SHALL be
-the first component of that path.
+the first component of that path. Files and directories whose name
+starts with `.` SHALL be ignored at any depth below the dataset
+directory, both when looking for metadata files and when checking
+their placement.
 
 #### Scenario: Invalid manifest
 - **WHEN** a manifest lacks a required column, has an empty label, an
@@ -53,6 +56,14 @@ the first component of that path.
   and `test/`, or the same image described twice
 - **THEN** the command fails and the error names the metadata file and,
   where there is one, the offending row
+
+#### Scenario: Dataset downloaded from the Hub
+- **WHEN** the dataset directory was created by `hf download --local-dir`
+  and holds, besides the dataset, a hidden `.cache/huggingface/`
+  directory with files such as `download/test/metadata.csv.lock`
+- **THEN** the dataset is read from `train/metadata.csv` and
+  `test/metadata.csv` only, and its checksum is the same as without the
+  hidden directory
 
 ### Requirement: Train a classifier
 The `train` command SHALL fit a classifier on the rows with split `train`,

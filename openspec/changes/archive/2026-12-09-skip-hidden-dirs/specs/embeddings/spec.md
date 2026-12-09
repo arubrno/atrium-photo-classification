@@ -7,8 +7,8 @@ Input SHALL be image files, directories (searched recursively for image
 files) or a list file with one image path per line. A directory search
 SHALL skip every file and directory whose name starts with `.`, at any
 depth below the given directory; an image file or list entry given
-explicitly SHALL be used even if its name starts with `.`. Each embedding SHALL
-be L2-normalised.
+explicitly SHALL be used even if its name starts with `.`. Each
+embedding SHALL be L2-normalised.
 
 #### Scenario: Directory of images
 - **WHEN** the user runs `embed` on a directory with three JPEG and two

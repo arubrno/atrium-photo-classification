@@ -19,9 +19,10 @@ path relative to the directory of that metadata file) and `label`, and
 optionally `weight` with the same meaning as in a manifest; other
 columns SHALL be ignored. The image id SHALL be the image path relative
 to the dataset directory, with `/` as separator, and the split SHALL be
-the first component of that path. Files and directories whose name starts with `.`
-SHALL be ignored at any depth below the dataset directory, both when
-looking for metadata files and when checking their placement.
+the first component of that path. Files and directories whose name
+starts with `.` SHALL be ignored at any depth below the dataset
+directory, both when looking for metadata files and when checking
+their placement.
 
 #### Scenario: Invalid manifest
 - **WHEN** a manifest lacks a required column, has an empty label, an
