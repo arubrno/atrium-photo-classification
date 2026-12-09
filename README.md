@@ -260,3 +260,13 @@ on its card.
 
 The code is under the [MIT licence](LICENSE). Models and datasets have
 their own licences, stated on their cards.
+
+## Authors and funding
+
+David Spáčil ([ORCID 0009-0002-8856-2501](https://orcid.org/0009-0002-8856-2501)),
+Institute of Archaeology of the Czech Academy of Sciences, Brno.
+
+Developed in the project ATRIUM (Advancing FronTier Research In the
+Arts and hUManities), funded by the European Union's Horizon Europe
+programme under grant agreement No.
+[101132163](https://cordis.europa.eu/project/id/101132163).
