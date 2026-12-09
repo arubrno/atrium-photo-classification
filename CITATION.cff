@@ -1,0 +1,29 @@
+# This CITATION.cff file was generated with cffinit.
+# Visit https://bit.ly/cffinit to generate yours today!
+
+cff-version: 1.2.0
+title: atrium-photo-classification
+message: >-
+  If you use this software, please cite it using the
+  metadata from this file.
+type: software
+authors:
+  - given-names: David
+    family-names: Spáčil
+    email: spacil@arub.cz
+    affiliation: >-
+      Czech Academy of Sciences, Institute of Archaeology,
+      Brno
+    orcid: 'https://orcid.org/0009-0002-8856-2501'
+repository-code: 'https://github.com/arubrno/atrium-photo-classification'
+abstract: >-
+  Coarse content classification of archaeological
+  photographs. The tool takes photos and returns a category
+  with a confidence for each of them.
+keywords:
+  - archaeology
+  - photo classification
+  - image classification
+license: MIT
+version: 1.0.0
+date-released: '2026-12-09'
