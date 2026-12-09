@@ -10,10 +10,24 @@ services:
     environment:
       HF_HOME: /cache/huggingface
       HF_TOKEN: ${HF_TOKEN:-}
+    # The host directories ship with the repository. Docker would create a
+    # missing one as root, unwritable for ATRIUM_UID, so it must not.
     volumes:
-      - ./data:/data
-      - ./models:/models
-      - ./runs:/runs
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./models
+        target: /models
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./runs
+        target: /runs
+        bind:
+          create_host_path: false
       - hf-cache:/cache/huggingface
 
   api:
@@ -31,10 +45,19 @@ services:
     environment:
       HF_HOME: /cache/huggingface
       PORT: ${PORT:-8000}
+      # MODEL_DIR in .env is a host path; the service sees it at /model.
+      MODEL_DIR: ${MODEL_DIR:+/model}
     ports:
       - "${PORT:-8000}:${PORT:-8000}"
     volumes:
-      - ./models:/models:ro
+      # Without MODEL_DIR (MODEL_REPO is used) the mount is required anyway;
+      # /dev/null always exists and is never read.
+      - type: bind
+        source: ${MODEL_DIR:-/dev/null}
+        target: /model
+        read_only: true
+        bind:
+          create_host_path: false
       - hf-cache:/cache/huggingface
     stop_grace_period: 30s
 
