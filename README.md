@@ -1,5 +1,7 @@
 # atrium-photo-classification
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25021554.svg)](https://doi.org/10.5281/zenodo.25021554)
+
 Coarse content classification of archaeological photographs. The tool
 takes photos and returns a category with a confidence for each of them.
 
@@ -256,7 +258,10 @@ run still writes its crate, with the error.
 
 ## Citation and licence
 
-Cite the version you used; the citation metadata are in
+Cite the version you used, by the DOI of that version on Zenodo; all
+versions are under the concept DOI
+[10.5281/zenodo.25021554](https://doi.org/10.5281/zenodo.25021554),
+which always resolves to the latest one. The citation metadata are in
 [CITATION.cff](CITATION.cff). Cite a model or a dataset by the citation
 on its card.
 
