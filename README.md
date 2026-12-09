@@ -34,6 +34,19 @@ Every run (training, evaluation, prediction) writes its paradata as an
 [Process Run Crate 0.5](https://w3id.org/ro/wfrun/process/0.5) profile:
 one `CreateAction` with the tool version, inputs, outputs and metrics.
 
+## Trained models
+
+The tool ships no classifier. Trained models are published on Hugging
+Face in the collection
+[arubrno/atrium-photo-classification](https://huggingface.co/collections/arubrno/atrium-photo-classification);
+each model card lists its categories, training data and evaluation.
+Pick one and set it as `MODEL_REPO` for the HTTP service, or download it
+for the command line:
+
+```sh
+hf download <repo> --local-dir models/<name>
+```
+
 ## Usage
 
 ```sh
@@ -164,17 +177,19 @@ No weights are baked into the images. Both CLIP and the trained classifier
 are cached in `/cache/huggingface` (`hf-cache` volume).
 
 Copy `.env.example` to `.env` to choose CPU or GPU (`TORCH_INDEX_URL`,
-`IMAGE_TAG_SUFFIX`, `COMPOSE_FILE`, `DEVICE`) and configure the classifier
-via `MODEL_DIR` or `MODEL_REPO` (with optional `MODEL_REVISION`). Under
-Compose, `MODEL_DIR` is the host path of the model directory (absolute or
-relative to the repository); Compose mounts it read-only into the `api`
-service. Set `ATRIUM_UID` to your uid (`id -u`) so the `classify` service
+`IMAGE_TAG_SUFFIX`, `COMPOSE_FILE`, `DEVICE`) and set the classifier
+(required, there is no default) via `MODEL_REPO`, a model from
+[Trained models](#trained-models), with optional `MODEL_REVISION`, or
+via `MODEL_DIR`. Under Compose, `MODEL_DIR` is the host path of the
+model directory (absolute or relative to the repository); Compose mounts
+it read-only into the `api` service. Set `ATRIUM_UID` to your uid (`id -u`) so the `classify` service
 can write to `./data`, `./models` and `./runs`, which ship empty with the
 repository:
 
 ```sh
 cp .env.example .env
-# Edit .env: set MODEL_DIR or MODEL_REPO (and GPU preset if using NVIDIA)
+# Edit .env: set MODEL_REPO or MODEL_DIR (see Trained models),
+# and the GPU preset if using NVIDIA
 docker compose --profile api up -d
 until curl -fsS localhost:8000/ready; do sleep 5; done
 curl -sS -X POST localhost:8000/predict -F "files=@photo.jpg"
