@@ -99,6 +99,19 @@ and the run crate records the batch size and the precision.
     gives for that directory. Only `metadata.csv` and the splits `train`
     and `test` are supported. A dataset on the Hub is downloaded first:
     `hf download <repo> --repo-type dataset --local-dir ds`.
+- **Images:** any file Pillow opens (JPEG, PNG, TIFF, WebP, BMP…),
+  at any size. Every image is decoded to 8-bit RGB before embedding:
+  16-bit samples are scaled linearly (0–65535 to 0–255, never clipped),
+  32-bit integers are first limited to 0–65535, floating-point images
+  are stretched from their minimum to their maximum, only the first
+  frame of a multi-page file is used, CMYK is converted without colour
+  management and transparency is dropped. Each of these conversions is
+  reported per image as a warning with a code: `bit-depth-reduced`,
+  `float-rescaled`, `first-frame-only`, `cmyk-uncalibrated`,
+  `alpha-dropped`. The CLI prints them to stderr
+  (`warning: <path>: <code>: <message>`); a warning never stops an
+  image from being classified and does not change the exit status.
+  8-bit images get no warning and are converted as plain RGB.
 - **Embeddings:** Parquet with `id` (string) and `embedding` (list of
   float32); the schema metadata declares `embedding_model`, `dimension`
   and `normalized`. Files written by other means are accepted if they
@@ -132,7 +145,9 @@ the input files by name and SHA-256, the written files, the metrics of
 `evaluate`, start and end time and status. A set of input images is one
 entity with its size and a checksum, and so is a dataset directory (its
 metadata files); individual images are never listed,
-so a crate can be shared without the data. A failed run still writes its
+so a crate can be shared without the data. Decoding warnings are
+recorded as counts of images per code (`decoding_warnings:<code>`),
+also without naming the images. A failed run still writes its
 crate, with the error.
 
 ## Docker and HTTP API
@@ -182,7 +197,9 @@ docker compose run --rm classify predict /models/my-model /data/photos \
 | `POST` | `/predict` | multipart `files` (images) or `embeddings` (Parquet) -> JSON |
 
 `POST /predict` returns `predictions` (sorted by `id`, with `category`,
-`confidence` and `probabilities` for all categories) and `paradata` (a
+`confidence` and `probabilities` for all categories), `warnings` (image
+decoding warnings as `id`, `code`, `message`, sorted by `id` and `code`;
+empty for an embeddings file) and `paradata` (a
 self-contained Process Run Crate `CreateAction` with inlined `instrument`
 and `object` entities). The service writes nothing on the server.
 

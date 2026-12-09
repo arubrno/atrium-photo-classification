@@ -217,3 +217,43 @@ def test_invalid_batch_size(tmp_path, dataset, value):
         main(["embed", str(dataset.parent), "--model", FAKE,
               "--batch-size", value, "--out", str(tmp_path / "e")])
     assert e.value.code == 2
+
+
+def _grey16_tiff(path):
+    a = np.tile(np.linspace(0, 65535, 24), (16, 1)).astype(np.uint16)
+    from PIL import Image
+    Image.fromarray(a).save(path)
+
+
+def test_predict_warns_on_16bit_and_counts_in_crate(tmp_path, dataset,
+                                                    capsys):
+    model, pred = tmp_path / "m", tmp_path / "pred"
+    assert main(["train", "--dataset", str(dataset), "--model", FAKE,
+                 "--out", str(model)]) == 0
+    imgs = tmp_path / "imgs"
+    imgs.mkdir()
+    src = dataset.parent / "field/sub0"
+    for f in sorted(src.glob("*.jpg"))[:2]:
+        (imgs / f.name).write_bytes(f.read_bytes())
+    _grey16_tiff(imgs / "scan16.tif")
+    capsys.readouterr()
+    assert main(["predict", str(model), str(imgs), "--out", str(pred)]) == 0
+    err = capsys.readouterr().err
+    lines = [l for l in err.splitlines() if l.startswith("warning:")]
+    assert len(lines) == 1
+    assert "scan16.tif" in lines[0] and "bit-depth-reduced" in lines[0]
+    with open(pred / "predictions.csv", encoding="utf-8") as f:
+        assert len(list(csv.DictReader(f))) == 3
+    text = (pred / METADATA).read_text(encoding="utf-8")
+    params = {p["name"]: p["value"] for p in crate(pred)["@graph"]
+              if p.get("@type") == "PropertyValue"}
+    assert params["decoding_warnings:bit-depth-reduced"] == 1
+    assert "scan16.tif" not in text
+
+
+def test_no_decoding_warning_params_for_8bit(tmp_path, dataset):
+    run = tmp_path / "emb"
+    assert main(["embed", str(dataset.parent), "--model", FAKE,
+                 "--out", str(run)]) == 0
+    assert "decoding_warnings:" not in (run / METADATA).read_text(
+        encoding="utf-8")

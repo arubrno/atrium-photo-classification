@@ -225,6 +225,34 @@ def test_ready_info_and_predict_images(trained_model, dataset, tmp_path):
 
     # No files written in model directory
     assert set(trained_model.iterdir()) == before
+    assert data["warnings"] == []
+
+
+def test_predict_returns_decoding_warnings(trained_model, dataset):
+    from PIL import Image
+    import io
+    cfg = Config(model_dir=trained_model, device="cpu", batch_size=2,
+                 max_upload_mb=10.0, max_images=10)
+    st = ServiceState(cfg)
+    st.load_sync()
+    a = np.tile(np.linspace(0, 65535, 24), (16, 1)).astype(np.uint16)
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, "TIFF")
+    jpg = (dataset.parent / "field/sub0/img00.png").read_bytes()
+    with TestClient(create_app(state=st)) as client:
+        resp = client.post("/predict", files=[
+            ("files", ("b.png", jpg, "image/png")),
+            ("files", ("a.tif", buf.getvalue(), "image/tiff")),
+        ])
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [p["id"] for p in data["predictions"]] == ["a.tif", "b.png"]
+    assert [(w["id"], w["code"]) for w in data["warnings"]] \
+        == [("a.tif", "bit-depth-reduced")]
+    assert data["warnings"][0]["message"]
+    objs = {o["@id"]: o for o in data["paradata"]["object"]}
+    assert objs["#param-decoding_warnings:bit-depth-reduced"]["value"] == 1
+    assert "a.tif" not in json.dumps(data["paradata"])
 
 
 def test_lifespan_loads_model_in_background(trained_model):
@@ -260,6 +288,7 @@ def test_predict_embeddings_and_validation(trained_model, dataset, tmp_path):
                                   "application/octet-stream")},
         )
         assert resp.status_code == 200
+        assert resp.json()["warnings"] == []
         assert len(st.loaded.embedder.batches) == before_calls
         body = resp.json()
         assert len(body["predictions"]) == 6

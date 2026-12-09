@@ -97,8 +97,9 @@ def test_decode_and_embed_loaded(tmp_path, dataset):
     from atrium_photo_classification import images as im_mod
     p1 = dataset.parent / "field/sub0/img00.png"
     p2 = dataset.parent / "object/sub1/img01.jpg"
-    im1, d1 = im_mod.decode(p1.read_bytes())
-    im2, d2 = im_mod.decode(p2.read_bytes())
+    im1, d1, w1 = im_mod.decode(p1.read_bytes())
+    im2, d2, w2 = im_mod.decode(p2.read_bytes())
+    assert w1 == [] and w2 == []
     assert im1.mode == "RGB" and len(d1) == 64
     emb = em.embed_loaded([("a.png", im1, d1), ("b.jpg", im2, d2)],
                           em.get_embedder(FAKE), batch_size=1)

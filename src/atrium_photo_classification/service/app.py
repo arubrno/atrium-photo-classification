@@ -51,7 +51,8 @@ def _model_crate(loaded: LoadedModel) -> RunCrate:
 
 def _predict_images(loaded: LoadedModel, infer_lock,
                     decoded: list[tuple[str, object, str]],
-                    batch_size: int) -> dict:
+                    batch_size: int,
+                    warnings: list[tuple[str, str, str]]) -> dict:
     crate = _model_crate(loaded)
     crate.param("device", loaded.embedder.device)
     crate.param("precision", loaded.embedder.precision)
@@ -63,8 +64,12 @@ def _predict_images(loaded: LoadedModel, infer_lock,
         proba = loaded.model.predict_proba(emb.vectors)
     assert emb.image_digest is not None
     crate.input_images(len(decoded), emb.image_digest)
+    crate.decoding_warnings(warnings)
     rows = pr.format_rows(emb.ids, proba, loaded.model.categories)
-    return {"predictions": rows, "paradata": crate.create_action()}
+    items = [{"id": i, "code": c, "message": m}
+             for i, c, m in sorted(warnings, key=lambda w: (w[0], w[1]))]
+    return {"predictions": rows, "warnings": items,
+            "paradata": crate.create_action()}
 
 
 def _predict_embeddings(loaded: LoadedModel, infer_lock, data: bytes,
@@ -76,7 +81,8 @@ def _predict_embeddings(loaded: LoadedModel, infer_lock, data: bytes,
     with infer_lock:
         proba = loaded.model.predict_proba(emb.vectors)
     rows = pr.format_rows(emb.ids, proba, loaded.model.categories)
-    return {"predictions": rows, "paradata": crate.create_action()}
+    return {"predictions": rows, "warnings": [],
+            "paradata": crate.create_action()}
 
 
 def _require_ready(state: ServiceState) -> LoadedModel:
@@ -202,6 +208,7 @@ def create_app(config: Config | None = None, *,
         remaining = cfg.max_upload_bytes
         seen: set[str] = set()
         decoded: list[tuple[str, object, str]] = []
+        warnings: list[tuple[str, str, str]] = []
         for upload in files:
             name = Path(upload.filename or "").name
             if not name:
@@ -214,18 +221,19 @@ def create_app(config: Config | None = None, *,
             data = await _read_bounded(upload, remaining, cfg.max_upload_mb)
             remaining -= len(data)
             try:
-                im, digest = im_mod.decode(data)
+                im, digest, image_warnings = im_mod.decode(data)
             except Exception as e:  # noqa: BLE001 - any image decoding error
                 raise HTTPException(
                     status_code=422,
                     detail=f"cannot decode image {name!r}: {e}",
                 ) from None
             decoded.append((name, im, digest))
+            warnings.extend((name, c, m) for c, m in image_warnings)
 
         try:
             return await anyio.to_thread.run_sync(
                 _predict_images, loaded, st.infer_lock, decoded,
-                cfg.batch_size)
+                cfg.batch_size, warnings)
         except ToolError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
 

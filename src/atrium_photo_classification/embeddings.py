@@ -129,6 +129,7 @@ class Embedded:
     model_id: str
     image_digest: str | None = None  # checksum of the image set, if read
     failed: list[tuple[str, str]] | None = None  # (id, reason)
+    warnings: list[tuple[str, str, str]] | None = None  # (id, code, message)
 
 
 def embed_loaded(items: list[tuple[str, object, str]], embedder: Embedder,
@@ -155,7 +156,7 @@ def embed_images(refs: list[ImageRef], embedder: Embedder,
     """Embed readable images; unreadable ones are collected, not fatal."""
     if batch_size < 1:
         raise ToolError(f"batch size must be at least 1, got {batch_size}")
-    ids, vecs, digests, failed = [], [], {}, []
+    ids, vecs, digests, failed, warnings = [], [], {}, [], []
     batch_ids, batch = [], []
 
     def flush():
@@ -167,11 +168,14 @@ def embed_images(refs: list[ImageRef], embedder: Embedder,
 
     for r in refs:
         try:
-            im, digest = load(r.path)
+            im, digest, image_warnings = load(r.path)
         except Exception as e:  # noqa: BLE001 - any decoding failure
             failed.append((r.id, f"{type(e).__name__}: {e}"))
             print(f"cannot read {r.path}: {e}", file=sys.stderr)
             continue
+        for code, message in image_warnings:
+            warnings.append((r.id, code, message))
+            print(f"warning: {r.path}: {code}: {message}", file=sys.stderr)
         digests[r.id] = digest
         batch.append(im)
         batch_ids.append(r.id)
@@ -181,7 +185,7 @@ def embed_images(refs: list[ImageRef], embedder: Embedder,
     x = (np.concatenate(vecs) if vecs
          else np.zeros((0, embedder.dimension), np.float32))
     return Embedded(ids, normalize(x), embedder.model_id,
-                    set_digest(digests), failed)
+                    set_digest(digests), failed, warnings)
 
 
 def write(path: Path, emb: Embedded) -> None:
