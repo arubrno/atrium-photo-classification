@@ -1,7 +1,10 @@
 # data, models and run outputs do not belong in the repository
-/data/
-/models/
-/runs/
+/data/*
+!/data/.gitkeep
+/models/*
+!/models/.gitkeep
+/runs/*
+!/runs/.gitkeep
 *.parquet
 *.npy
 *.pt

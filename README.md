@@ -150,8 +150,12 @@ are cached in `/cache/huggingface` (`hf-cache` volume).
 
 Copy `.env.example` to `.env` to choose CPU or GPU (`TORCH_INDEX_URL`,
 `IMAGE_TAG_SUFFIX`, `COMPOSE_FILE`, `DEVICE`) and configure the classifier
-via `MODEL_DIR` (local directory mounted under `/models`) or `MODEL_REPO`
-(with optional `MODEL_REVISION`):
+via `MODEL_DIR` or `MODEL_REPO` (with optional `MODEL_REVISION`). Under
+Compose, `MODEL_DIR` is the host path of the model directory (absolute or
+relative to the repository); Compose mounts it read-only into the `api`
+service. Set `ATRIUM_UID` to your uid (`id -u`) so the `classify` service
+can write to `./data`, `./models` and `./runs`, which ship empty with the
+repository:
 
 ```sh
 cp .env.example .env
@@ -186,7 +190,7 @@ and `object` entities). The service writes nothing on the server.
 
 | variable | default | notes |
 |---|---|---|
-| `MODEL_DIR` | *(unset)* | local trained model directory (overrides `MODEL_REPO`) |
+| `MODEL_DIR` | *(unset)* | trained model directory (overrides `MODEL_REPO`); a host path under Compose |
 | `MODEL_REPO` | *(unset)* | Hugging Face Hub repository with `model.json` and `weights.npz` |
 | `MODEL_REVISION` | *(unset)* | optional Hub branch, tag or commit |
 | `PORT` | `8000` | HTTP listen port and container healthcheck port |
