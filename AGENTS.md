@@ -13,11 +13,28 @@ metadata of a particular collection, nothing tied to a particular
 installation (Immich, CVAT) and nothing that writes to a collection.
 Tests use made-up or generated data.
 
+Without explicit permission an agent does not access real data (photos,
+annotations, a running Immich or CVAT, the `data` branch). For
+development and tests it uses made-up or generated data.
+
+Only anonymised values go into the repository (code, tests,
+documentation, OpenSpec, commit messages): made-up names, file names and
+identifiers, never real values seen while testing on real data.
+
 The temporary branches `data` and `experiments` may hold data and
 metadata; they are deleted when development ends.
 
 Changes go through OpenSpec (`openspec/`, commands `/opsx:*`). Changes
 in `openspec/` are committed separately, not together with code.
+An agent puts new work on a branch `agents/<agent>/<change-name>`, where
+`<change-name>` is the name of the OpenSpec change (e.g.
+`agents/claude/hf-imagefolder-dataset`). This rule takes precedence over
+a branch assigned by the environment.
+
+Archiving a change (`/opsx:archive`, including syncing the specs) belongs
+in the same PR as its implementation: a separate `openspec:` commit
+before merging, not after it. Pull requests from agent branches target
+`main`.
 
 The specification is `README.md` together with `openspec/specs/`. Update
 them when the design changes; do not repeat them here.
