@@ -2,41 +2,19 @@
 
 ## Purpose
 
-Packages the batch CLI and the HTTP prediction service as reproducible
-multi-stage Docker images in CPU and CUDA variants, configurable via `.env`
+Packages the batch CLI and the HTTP prediction service as one
+reproducible Docker image in CPU and CUDA variants, configurable via `.env`
 with Docker Compose and built and published automatically in CI.
 
 ## Requirements
 
-### Requirement: Multi-stage Dockerfile for CLI and API images
-A single multi-stage `Dockerfile` based on `python:3.11-slim` SHALL build two
-runnable image targets: `base` for the batch command line with exec-form
-`ENTRYPOINT ["atrium-photo-classification"]`, and `api` (extending `base`)
-for the HTTP service with exec-form
-`ENTRYPOINT ["python", "-m", "atrium_photo_classification.service"]`,
-`EXPOSE 8000`, `STOPSIGNAL SIGTERM`, and a `HEALTHCHECK` probing the service
-on `PORT`. Both stages SHALL run as a non-root user and SHALL NOT bake CLIP
-or classifier weights into the image; `HF_HOME` SHALL be set to
-`/cache/huggingface`.
-
-#### Scenario: Batch CLI runs in base image
-- **WHEN** the `base` stage image is run with CLI arguments such as
-  `--version` or `predict ...`
-- **THEN** `atrium-photo-classification` executes as PID 1 under a non-root
-  user
-
-#### Scenario: HTTP service runs in api image
-- **WHEN** the `api` stage image is started with `PORT` and a configured
-  model
-- **THEN** the FastAPI service listens on `PORT` as PID 1 under a non-root
-  user, responds to `HEALTHCHECK` on `PORT`, and handles `SIGTERM` gracefully
-
 ### Requirement: CPU and CUDA build variants via build argument
-The `Dockerfile` SHALL accept `ARG TORCH_INDEX_URL` defaulting to the PyTorch
-CPU wheel index (`https://download.pytorch.org/whl/cpu`) and installing
-PyTorch from that index before installing the package so that passing a CUDA
-wheel index (such as `https://download.pytorch.org/whl/cu126`) builds a
-CUDA-capable image from the same `Dockerfile`.
+The `Dockerfile` SHALL accept `ARG TORCH_INDEX_URL` defaulting to the
+PyTorch CPU wheel index (`https://download.pytorch.org/whl/cpu`) and
+installing PyTorch from that index before installing the package so that
+passing a CUDA wheel index (such as
+`https://download.pytorch.org/whl/cu126`) builds a CUDA-capable image
+from the same `Dockerfile`.
 
 #### Scenario: Default CPU build
 - **WHEN** the image is built without overriding `TORCH_INDEX_URL`
@@ -48,19 +26,22 @@ CUDA-capable image from the same `Dockerfile`.
 - **THEN** PyTorch is installed from that CUDA wheel index
 
 ### Requirement: Environment-driven Docker Compose and GPU overlay
-`docker-compose.yml` SHALL define a `classify` service (`base` target) and an
-opt-in `api` service under the `api` profile (`api` target), both mounting a
-persistent `hf-cache` volume at `/cache/huggingface` and forwarding
-`TORCH_INDEX_URL` and runtime settings from `.env`. `docker-compose.gpu.yml`
-SHALL add NVIDIA GPU device reservations for both `classify` and `api`.
-`.env.example` SHALL document both CPU and GPU setups using `TORCH_INDEX_URL`,
-`COMPOSE_FILE`, image version and tag suffix, model configuration, `DEVICE`,
-`PORT` and request limits so switching between CPU and GPU requires editing
-only `.env`.
+`docker-compose.yml` SHALL define a `classify` service and an opt-in
+`api` service under the `api` profile. Both SHALL use the same image
+(`ghcr.io/arubrno/atrium-photo-classification`) and build, and both
+SHALL mount a persistent `hf-cache` volume at `/cache/huggingface` and
+forward `TORCH_INDEX_URL` and runtime settings from `.env`. The `api`
+service SHALL run the image with the command `serve` and SHALL define a
+healthcheck that probes the service on `PORT`.
+`docker-compose.gpu.yml` SHALL add NVIDIA GPU device reservations for
+both `classify` and `api`. `.env.example` SHALL document both CPU and
+GPU setups using `TORCH_INDEX_URL`, `COMPOSE_FILE`, image version and tag
+suffix, model configuration, `DEVICE`, `PORT` and request limits so
+switching between CPU and GPU requires editing only `.env`.
 
 The image version SHALL default to `latest` both in `docker-compose.yml`
-(when `IMAGE_VERSION` is unset) and in `.env.example`, so that the images
-referenced by a fresh `.env` exist in GHCR in both the CPU and the GPU
+(when `IMAGE_VERSION` is unset) and in `.env.example`, so that the image
+referenced by a fresh `.env` exists in GHCR in both the CPU and the GPU
 preset. `.env.example` SHALL recommend pinning `IMAGE_VERSION` to a
 released version for reproducible runs.
 
@@ -93,8 +74,9 @@ SHALL make the service fail to start with an error naming the host path.
 #### Scenario: CPU deployment via Compose
 - **WHEN** an operator configures `.env` for CPU and runs
   `docker compose --profile api up`
-- **THEN** the `api` service runs without GPU reservations and uses the
-  `hf-cache` volume
+- **THEN** the `api` service runs `serve` from the same image as
+  `classify`, without GPU reservations, uses the `hf-cache` volume and
+  reports healthy once the service answers on `PORT`
 
 #### Scenario: GPU deployment via Compose
 - **WHEN** an operator sets `COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml`
@@ -107,13 +89,12 @@ SHALL make the service fail to start with an error naming the host path.
 - **WHEN** an operator copies `.env.example` to `.env`, selects the GPU
   preset without changing `IMAGE_VERSION`, and runs `docker compose pull`
 - **THEN** Compose pulls
-  `ghcr.io/arubrno/atrium-photo-classification:latest-cuda` and
-  `ghcr.io/arubrno/atrium-photo-classification-api:latest-cuda`
+  `ghcr.io/arubrno/atrium-photo-classification:latest-cuda` for both
+  services
 
 #### Scenario: Pinned image version
-- **WHEN** `.env` sets `IMAGE_VERSION=1.1.0` with the CPU preset
-- **THEN** Compose uses `atrium-photo-classification:1.1.0` and
-  `atrium-photo-classification-api:1.1.0`
+- **WHEN** `.env` sets `IMAGE_VERSION=2.0.0` with the CPU preset
+- **THEN** both services use `atrium-photo-classification:2.0.0`
 
 #### Scenario: Model directory given as a host path
 - **WHEN** `.env` sets `MODEL_DIR` to a host directory containing
@@ -128,40 +109,69 @@ SHALL make the service fail to start with an error naming the host path.
   and loads the classifier from the Hugging Face Hub
 
 ### Requirement: CI testing, building and GHCR publishing
-A GitHub Actions workflow SHALL run the automated test suite and build both
-`base` and `api` targets in both CPU and CUDA variants on pushes to `main`
-and pull requests. On version tags matching `v*`, the workflow SHALL publish
-both CPU and CUDA variants of both images to GHCR:
-`ghcr.io/arubrno/atrium-photo-classification:<version>`,
-`ghcr.io/arubrno/atrium-photo-classification:<version>-cuda`,
-`ghcr.io/arubrno/atrium-photo-classification-api:<version>` and
-`ghcr.io/arubrno/atrium-photo-classification-api:<version>-cuda`.
+A GitHub Actions workflow SHALL run the automated test suite and build
+the image in both CPU and CUDA variants on pushes to `main` and pull
+requests, and SHALL smoke-test both the command line and the `serve`
+command of each built image. On version tags matching `v*`, the workflow
+SHALL publish both variants to GHCR as
+`ghcr.io/arubrno/atrium-photo-classification:<version>` and
+`ghcr.io/arubrno/atrium-photo-classification:<version>-cuda`. The
+workflow SHALL NOT publish `ghcr.io/arubrno/atrium-photo-classification-api`.
 
 When the version contains no `-` (not a SemVer pre-release), the workflow
-SHALL additionally publish the same images under the moving tags `latest`
-(CPU) and `latest-cuda` (CUDA) for both images, pointing to the same
-digests as the corresponding `<version>` and `<version>-cuda` tags. A
-pre-release version SHALL NOT move `latest` or `latest-cuda`.
+SHALL additionally publish the same image under the moving tags `latest`
+(CPU) and `latest-cuda` (CUDA), pointing to the same digests as the
+corresponding `<version>` and `<version>-cuda` tags. A pre-release version
+SHALL NOT move `latest` or `latest-cuda`.
 
 #### Scenario: Pull request verification
 - **WHEN** a pull request is opened or updated
-- **THEN** CI runs pytest and verifies that both `base` and `api` images
-  build for both CPU and CUDA variants without publishing to GHCR
+- **THEN** CI runs pytest, builds the image for CPU and CUDA without
+  publishing to GHCR, and checks in each that the command line runs and
+  that `serve` starts and answers `GET /health`
 
 #### Scenario: Version tag release
-- **WHEN** a tag `v0.2.0` is pushed
-- **THEN** CI runs tests, builds both targets for CPU and CUDA, and pushes
-  `atrium-photo-classification:0.2.0`,
-  `atrium-photo-classification:0.2.0-cuda`,
-  `atrium-photo-classification-api:0.2.0` and
-  `atrium-photo-classification-api:0.2.0-cuda` to GHCR, and also
-  `atrium-photo-classification:latest`,
-  `atrium-photo-classification:latest-cuda`,
-  `atrium-photo-classification-api:latest` and
-  `atrium-photo-classification-api:latest-cuda` pointing to the same
-  digests
+- **WHEN** a tag `v2.0.0` is pushed
+- **THEN** CI runs tests, builds the image for CPU and CUDA, and pushes
+  `atrium-photo-classification:2.0.0`,
+  `atrium-photo-classification:2.0.0-cuda`,
+  `atrium-photo-classification:latest` and
+  `atrium-photo-classification:latest-cuda` to GHCR, the `latest` tags
+  pointing to the same digests, and pushes nothing to
+  `atrium-photo-classification-api`
 
 #### Scenario: Pre-release tag
-- **WHEN** a tag `v0.3.0-rc1` is pushed
-- **THEN** CI pushes the `0.3.0-rc1` and `0.3.0-rc1-cuda` tags of both
-  images and leaves `latest` and `latest-cuda` unchanged
+- **WHEN** a tag `v2.1.0-rc1` is pushed
+- **THEN** CI pushes `2.1.0-rc1` and `2.1.0-rc1-cuda` and leaves `latest`
+  and `latest-cuda` unchanged
+
+### Requirement: One image for the command line and the service
+A single `Dockerfile` based on `python:3.11-slim` SHALL build one
+runnable image that contains both the batch command line and the HTTP
+service, with exec-form `ENTRYPOINT ["atrium-photo-classification"]`.
+Running the image with CLI arguments such as `--version` or
+`predict ...` SHALL run the command line; running it with the argument
+`serve` SHALL start the HTTP service. The image SHALL `EXPOSE 8000`,
+set `STOPSIGNAL SIGTERM`, run as a non-root user and SHALL NOT bake CLIP
+or classifier weights into the image; `HF_HOME` SHALL be set to
+`/cache/huggingface`. The image SHALL NOT define a `HEALTHCHECK`, so
+that batch runs are never reported as unhealthy; the probe command
+`python -m atrium_photo_classification.service.healthcheck` SHALL be
+available in the image for deployments that run the service.
+
+#### Scenario: Batch CLI runs in the image
+- **WHEN** the image is run with CLI arguments such as `--version` or
+  `predict ...`
+- **THEN** `atrium-photo-classification` executes as PID 1 under a
+  non-root user
+
+#### Scenario: HTTP service runs in the image
+- **WHEN** the image is run with the argument `serve`, `PORT` and a
+  configured model
+- **THEN** the FastAPI service listens on `PORT` as PID 1 under a
+  non-root user and handles `SIGTERM` gracefully
+
+#### Scenario: Long batch run
+- **WHEN** a batch command runs in the image for longer than the
+  service's start period
+- **THEN** Docker reports no health status for the container
