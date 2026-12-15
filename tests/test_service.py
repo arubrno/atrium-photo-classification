@@ -411,3 +411,121 @@ def test_main_fails_fast_without_model_and_healthcheck(monkeypatch):
     with patch("urllib.request.urlopen", return_value=_FakeResp()) as m:
         assert healthcheck.main() == 0
     m.assert_called_once_with("http://127.0.0.1:8765/health", timeout=4)
+
+
+# ── /embed ───────────────────────────────────────────────────────────────────
+
+def _ready_state(trained_model, **kw):
+    cfg = Config(model_dir=trained_model, device="cpu", batch_size=2, **kw)
+    st = ServiceState(cfg)
+    st.load_sync()
+    return st
+
+
+def test_embed_images(trained_model, dataset, tmp_path, monkeypatch):
+    st = _ready_state(trained_model, max_upload_mb=10.0, max_images=10)
+    b1 = (dataset.parent / "field/sub0/img00.png").read_bytes()
+    b2 = (dataset.parent / "aerial/sub0/img00.png").read_bytes()
+    before = set(trained_model.iterdir())
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    with TestClient(create_app(state=st)) as client:
+        resp = client.post("/embed", files=[
+            ("files", ("z_field.png", b1, "image/png")),
+            ("files", ("a_aerial.png", b2, "image/png")),
+        ])
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["embedding_model"] == FAKE
+    dim = data["dimension"]
+    assert dim == st.loaded.embedder.dimension
+    assert [e["id"] for e in data["embeddings"]] \
+        == ["a_aerial.png", "z_field.png"]
+    for e in data["embeddings"]:
+        assert len(e["vector"]) == dim
+        assert np.linalg.norm(e["vector"]) == pytest.approx(1.0, abs=1e-5)
+    assert data["warnings"] == []
+
+    pd = data["paradata"]
+    assert pd["@type"] == "CreateAction"
+    objs = {o["@id"]: o for o in pd["object"]}
+    assert objs["#param-embedding_model"]["value"] == FAKE
+    assert objs["#param-device"]["value"] == "cpu"
+    assert objs["#param-precision"]["value"] == "fp32"
+    assert objs["#param-batch_size"]["value"] == 2
+    assert objs["#param-fake_version"]["value"] == "1"
+    assert "#input-model" not in objs
+    assert "#input-model-weights" not in objs
+    assert objs["#input-images"]["collectionSize"] == 2
+    assert objs["#input-images"]["sha256"] == im_mod.set_digest({
+        "z_field.png": hashlib.sha256(b1).hexdigest(),
+        "a_aerial.png": hashlib.sha256(b2).hexdigest(),
+    })
+    pd_text = json.dumps(pd)
+    assert "z_field.png" not in pd_text and "a_aerial.png" not in pd_text
+    # Nothing persisted: neither in the model directory nor the cwd.
+    assert set(trained_model.iterdir()) == before
+    assert list(cwd.iterdir()) == []
+
+
+def test_embed_vector_matches_prediction_input(trained_model, dataset):
+    st = _ready_state(trained_model, max_upload_mb=10.0, max_images=10)
+    b = (dataset.parent / "field/sub0/img00.png").read_bytes()
+    with TestClient(create_app(state=st)) as client:
+        data = client.post("/embed", files=[
+            ("files", ("x.png", b, "image/png"))]).json()
+        pred = client.post("/predict", files=[
+            ("files", ("x.png", b, "image/png"))]).json()
+    vec = np.asarray(data["embeddings"][0]["vector"], np.float32)
+    im, digest, _ = im_mod.decode(b)
+    ref = em.embed_loaded([("x.png", im, digest)], st.loaded.embedder).vectors
+    np.testing.assert_allclose(vec, ref[0], atol=1e-6)
+    proba = st.loaded.model.predict_proba(vec[None, :])[0]
+    probs = pred["predictions"][0]["probabilities"]
+    assert list(probs.values()) == pytest.approx(proba.tolist())
+
+
+def test_embed_warnings(trained_model, dataset):
+    from PIL import Image
+    import io
+    st = _ready_state(trained_model, max_upload_mb=10.0, max_images=10)
+    a = np.tile(np.linspace(0, 65535, 24), (16, 1)).astype(np.uint16)
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, "TIFF")
+    png = (dataset.parent / "field/sub0/img00.png").read_bytes()
+    with TestClient(create_app(state=st)) as client:
+        data = client.post("/embed", files=[
+            ("files", ("b.png", png, "image/png")),
+            ("files", ("a.tif", buf.getvalue(), "image/tiff")),
+        ]).json()
+    assert [(w["id"], w["code"]) for w in data["warnings"]] \
+        == [("a.tif", "bit-depth-reduced")]
+    objs = {o["@id"]: o for o in data["paradata"]["object"]}
+    assert objs["#param-decoding_warnings:bit-depth-reduced"]["value"] == 1
+
+
+def test_embed_errors_and_limits(trained_model, dataset):
+    img_b = (dataset.parent / "field/sub0/img00.png").read_bytes()
+    st_loading = ServiceState(Config(model_dir=trained_model, device="cpu"))
+    with TestClient(create_app(state=st_loading)) as client:
+        assert client.post("/embed", files=[
+            ("files", ("a.png", img_b, "image/png"))]).status_code == 503
+
+    st = _ready_state(trained_model, max_images=2, max_upload_mb=0.01)
+    with TestClient(create_app(state=st)) as client:
+        assert client.post("/embed").status_code == 422
+        assert client.post("/embed", files=[
+            ("files", ("ok.png", img_b, "image/png")),
+            ("files", ("bad.png", b"not an image", "image/png")),
+        ]).status_code == 422
+        assert client.post("/embed", files=[
+            ("files", ("same.png", img_b, "image/png")),
+            ("files", ("same.png", img_b, "image/png")),
+        ]).status_code == 422
+        assert client.post("/embed", files=[
+            ("files", (f"{c}.png", img_b, "image/png")) for c in "abc"
+        ]).status_code == 413
+        assert client.post("/embed", files=[
+            ("files", ("big.png", b"\x00" * 20_000, "image/png"))
+        ]).status_code == 413

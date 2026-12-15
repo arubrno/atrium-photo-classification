@@ -39,6 +39,65 @@ async def _read_bounded(upload: UploadFile, remaining: int,
     return bytes(buf)
 
 
+def _check_content_length(request: Request, cfg: Config) -> None:
+    """Refuse a request whose declared size is over the upload limit."""
+    content_len = request.headers.get("content-length")
+    if content_len is None:
+        return
+    try:
+        too_big = int(content_len) > (cfg.max_upload_bytes
+                                      + MULTIPART_OVERHEAD_BYTES)
+    except ValueError:
+        return
+    if too_big:
+        raise HTTPException(
+            status_code=413,
+            detail=f"upload exceeds MAX_UPLOAD_MB ({cfg.max_upload_mb:g} MB)",
+        )
+
+
+async def _decode_uploads(files: list[UploadFile], cfg: Config
+                          ) -> tuple[list[tuple[str, object, str]],
+                                     list[tuple[str, str, str]]]:
+    """Read and decode uploaded images within the limits.
+
+    Returns (id, image, sha256) items and (id, code, message) warnings;
+    raises 413 over MAX_IMAGES or MAX_UPLOAD_MB and 422 for a missing or
+    duplicate filename or an undecodable image.
+    """
+    if len(files) > cfg.max_images:
+        raise HTTPException(
+            status_code=413,
+            detail=f"too many images ({len(files)}); "
+                   f"MAX_IMAGES is {cfg.max_images}",
+        )
+    remaining = cfg.max_upload_bytes
+    seen: set[str] = set()
+    decoded: list[tuple[str, object, str]] = []
+    warnings: list[tuple[str, str, str]] = []
+    for upload in files:
+        name = Path(upload.filename or "").name
+        if not name:
+            raise HTTPException(status_code=422,
+                                detail="uploaded file has no filename")
+        if name in seen:
+            raise HTTPException(status_code=422,
+                                detail=f"duplicate filename {name!r}")
+        seen.add(name)
+        data = await _read_bounded(upload, remaining, cfg.max_upload_mb)
+        remaining -= len(data)
+        try:
+            im, digest, image_warnings = im_mod.decode(data)
+        except Exception as e:  # noqa: BLE001 - any image decoding error
+            raise HTTPException(
+                status_code=422,
+                detail=f"cannot decode image {name!r}: {e}",
+            ) from None
+        decoded.append((name, im, digest))
+        warnings.extend((name, c, m) for c, m in image_warnings)
+    return decoded, warnings
+
+
 def _model_crate(loaded: LoadedModel) -> RunCrate:
     crate = RunCrate("predict")
     crate.input_entity("model", mdl.MODEL_JSON, loaded.model_json_sha256,
@@ -69,6 +128,32 @@ def _predict_images(loaded: LoadedModel, infer_lock,
     items = [{"id": i, "code": c, "message": m}
              for i, c, m in sorted(warnings, key=lambda w: (w[0], w[1]))]
     return {"predictions": rows, "warnings": items,
+            "paradata": crate.create_action()}
+
+
+def _embed_images(loaded: LoadedModel, infer_lock,
+                  decoded: list[tuple[str, object, str]], batch_size: int,
+                  warnings: list[tuple[str, str, str]]) -> dict:
+    crate = RunCrate("embed")
+    crate.param("embedding_model", loaded.model.embedding_model)
+    crate.param("device", loaded.embedder.device)
+    crate.param("precision", loaded.embedder.precision)
+    crate.param("batch_size", batch_size)
+    for k, v in loaded.embedder.versions().items():
+        crate.param(f"{k}_version", v)
+    with infer_lock:
+        emb = em.embed_loaded(decoded, loaded.embedder, batch_size)
+    assert emb.image_digest is not None
+    crate.input_images(len(decoded), emb.image_digest)
+    crate.decoding_warnings(warnings)
+    order = sorted(range(len(emb.ids)), key=lambda i: emb.ids[i])
+    items = [{"id": emb.ids[i], "vector": emb.vectors[i].tolist()}
+             for i in order]
+    warn = [{"id": i, "code": c, "message": m}
+            for i, c, m in sorted(warnings, key=lambda w: (w[0], w[1]))]
+    return {"embedding_model": loaded.model.embedding_model,
+            "dimension": int(emb.vectors.shape[1]),
+            "embeddings": items, "warnings": warn,
             "paradata": crate.create_action()}
 
 
@@ -160,18 +245,7 @@ def create_app(config: Config | None = None, *,
         loaded = _require_ready(st)
         cfg = st.config
 
-        content_len = request.headers.get("content-length")
-        if content_len is not None:
-            try:
-                if int(content_len) > (cfg.max_upload_bytes
-                                       + MULTIPART_OVERHEAD_BYTES):
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"upload exceeds MAX_UPLOAD_MB "
-                               f"({cfg.max_upload_mb:g} MB)",
-                    )
-            except ValueError:
-                pass
+        _check_content_length(request, cfg)
 
         has_files = bool(files)
         has_emb = embeddings is not None
@@ -198,41 +272,30 @@ def create_app(config: Config | None = None, *,
                 raise HTTPException(status_code=422, detail=str(e)) from None
 
         assert files is not None
-        if len(files) > cfg.max_images:
-            raise HTTPException(
-                status_code=413,
-                detail=f"too many images ({len(files)}); "
-                       f"MAX_IMAGES is {cfg.max_images}",
-            )
-
-        remaining = cfg.max_upload_bytes
-        seen: set[str] = set()
-        decoded: list[tuple[str, object, str]] = []
-        warnings: list[tuple[str, str, str]] = []
-        for upload in files:
-            name = Path(upload.filename or "").name
-            if not name:
-                raise HTTPException(status_code=422,
-                                    detail="uploaded file has no filename")
-            if name in seen:
-                raise HTTPException(status_code=422,
-                                    detail=f"duplicate filename {name!r}")
-            seen.add(name)
-            data = await _read_bounded(upload, remaining, cfg.max_upload_mb)
-            remaining -= len(data)
-            try:
-                im, digest, image_warnings = im_mod.decode(data)
-            except Exception as e:  # noqa: BLE001 - any image decoding error
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"cannot decode image {name!r}: {e}",
-                ) from None
-            decoded.append((name, im, digest))
-            warnings.extend((name, c, m) for c, m in image_warnings)
+        decoded, warnings = await _decode_uploads(files, cfg)
 
         try:
             return await anyio.to_thread.run_sync(
                 _predict_images, loaded, st.infer_lock, decoded,
+                cfg.batch_size, warnings)
+        except ToolError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from None
+
+    @app.post("/embed")
+    async def embed(
+        request: Request,
+        files: Annotated[list[UploadFile] | None, File()] = None,
+    ) -> dict:
+        st = get_state()
+        loaded = _require_ready(st)
+        cfg = st.config
+        _check_content_length(request, cfg)
+        if not files:
+            raise HTTPException(status_code=422, detail="give 'files'")
+        decoded, warnings = await _decode_uploads(files, cfg)
+        try:
+            return await anyio.to_thread.run_sync(
+                _embed_images, loaded, st.infer_lock, decoded,
                 cfg.batch_size, warnings)
         except ToolError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
