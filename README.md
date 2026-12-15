@@ -18,7 +18,7 @@ project.
 The tool needs Python 3.11 or newer. Install it from GitHub:
 
 ```sh
-R=git+https://github.com/arubrno/atrium-photo-classification@v1.0.0
+R=git+https://github.com/arubrno/atrium-photo-classification@v2.0.0
 pip install "atrium-photo-classification[embed] @ $R"    # classify photos
 pip install "atrium-photo-classification[service] @ $R"  # + HTTP service
 pip install "atrium-photo-classification @ $R"           # embeddings only
@@ -135,18 +135,20 @@ either way; fp16 embeddings differ from fp32 ones only slightly.
 
 ## HTTP service and Docker
 
-One `Dockerfile` builds two images, each published to GHCR in CPU
-(`:<version>`) and CUDA (`:<version>-cuda`) variants:
-
-| image | purpose |
-|---|---|
-| `ghcr.io/arubrno/atrium-photo-classification:<version>` | command line |
-| `ghcr.io/arubrno/atrium-photo-classification-api:<version>` | HTTP service |
+One image, `ghcr.io/arubrno/atrium-photo-classification`, runs both the
+command line and the HTTP service; it is published to GHCR in CPU
+(`:<version>`) and CUDA (`:<version>-cuda`) variants. Its arguments are
+those of the command line; `serve` starts the HTTP service
+(`atrium-photo-classification serve` outside Docker, with the `service`
+extra). Up to 1.1.0 the service was a separate image,
+`atrium-photo-classification-api`, which is no longer published: use
+this image with `serve` instead.
 
 Each release is also tagged `latest` (CPU) and `latest-cuda` (CUDA),
 which follow the newest stable release; pre-releases do not move them.
 Compose uses `latest` unless `IMAGE_VERSION` in `.env` pins a version
-(e.g. `1.1.0`), which keeps runs reproducible.
+(e.g. `2.0.0`), which keeps runs reproducible. The Compose file needs
+2.0.0 or later.
 
 No weights are baked into the images; CLIP and the classifier are
 downloaded on first use and cached in the `hf-cache` volume.
@@ -175,6 +177,19 @@ The command line runs in the `classify` service, with `./data`,
 ```sh
 docker compose run --rm classify predict /models/coarse /data/photos \
     --out /runs/pred
+```
+
+Without Compose, the service runs with `docker run` and `serve`. The
+image has no healthcheck, so that long batch runs are not reported as
+unhealthy; Compose adds one to the `api` service, and `docker run` takes
+it as flags:
+
+```sh
+docker run -d -p 8000:8000 \
+    -e MODEL_REPO=arubrno/atrium-photo-classification-coarse \
+    --health-cmd "python -m atrium_photo_classification.service.healthcheck" \
+    --health-interval 30s --health-timeout 5s --health-start-period 120s \
+    ghcr.io/arubrno/atrium-photo-classification:latest serve
 ```
 
 ### Endpoints
@@ -211,7 +226,7 @@ and re-embed when it changes.
 | `MODEL_REVISION` | *(unset)* | optional Hub branch, tag or commit |
 | `MODEL_DIR` | *(unset)* | model directory (overrides `MODEL_REPO`); a host path under Compose |
 | `HF_TOKEN` | *(unset)* | token for private or gated Hub repositories |
-| `PORT` | `8000` | HTTP port and container healthcheck port |
+| `PORT` | `8000` | HTTP port and healthcheck port |
 | `DEVICE` | `auto` | `auto`, `cpu` or `cuda` |
 | `PRECISION` | `fp32` | `fp32` or `fp16` (`fp16` requires CUDA) |
 | `BATCH_SIZE` | `32` | embedding batch size |

@@ -1,13 +1,15 @@
 # syntax=docker/dockerfile:1.7
 
-FROM python:3.11-slim AS base
+FROM python:3.11-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_DEFAULT_TIMEOUT=60 \
-    HF_HOME=/cache/huggingface
+    HF_HOME=/cache/huggingface \
+    PORT=8000 \
+    GRACEFUL_SHUTDOWN_S=20
 
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
@@ -28,7 +30,7 @@ RUN for attempt in 1 2 3; do \
 
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install '.[embed]'
+RUN pip install '.[embed,service]'
 
 # Non-root user with group-0 permissions for arbitrary-UID runtimes.
 RUN useradd --create-home --uid 10001 atrium \
@@ -39,21 +41,9 @@ RUN useradd --create-home --uid 10001 atrium \
 ENV HOME=/home/atrium
 USER atrium
 
-ENTRYPOINT ["atrium-photo-classification"]
-
-
-FROM base AS api
-
-USER root
-RUN pip install '.[service]'
-USER atrium
-
-ENV PORT=8000 \
-    GRACEFUL_SHUTDOWN_S=20
-
+# The command line by default; the argument `serve` starts the HTTP
+# service. No HEALTHCHECK: it would mark long batch runs unhealthy, so
+# deployments of the service define it (see docker-compose.yml).
 EXPOSE 8000
 STOPSIGNAL SIGTERM
-
-ENTRYPOINT ["python", "-m", "atrium_photo_classification.service"]
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-    CMD ["python", "-m", "atrium_photo_classification.service.healthcheck"]
+ENTRYPOINT ["atrium-photo-classification"]
