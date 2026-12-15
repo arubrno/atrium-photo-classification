@@ -180,6 +180,7 @@ docker compose run --rm classify predict /models/coarse /data/photos \
 | `GET` | `/ready` | 503 until classifier and CLIP are loaded, then 200 |
 | `GET` | `/info` | tool version, CLIP model, categories, device and limits |
 | `POST` | `/predict` | multipart `files` (images) or `embeddings` (Parquet) -> JSON |
+| `POST` | `/embed` | multipart `files` (images) -> JSON vectors |
 
 `POST /predict` returns `predictions` (sorted by `id`, with `category`,
 `confidence` and `probabilities` of all categories), `warnings` (image
@@ -188,6 +189,14 @@ file) and `paradata` (a self-contained Process Run Crate
 `CreateAction`). The service writes nothing on the server. Oversized
 requests return 413, invalid images or mismatched embeddings 422, and
 calls before readiness 503.
+
+`POST /embed` returns the vectors of the classifier's CLIP model:
+`embedding_model`, `dimension`, `embeddings` (sorted by `id`, each with
+`vector`, a list of floats of unit length), `warnings` and `paradata`
+as for `/predict` (without the classifier's files). It has the same
+limits and errors as `/predict` and writes nothing on the server. A
+client that compares vectors over time should check `embedding_model`
+and re-embed when it changes.
 
 ### Environment variables
 
