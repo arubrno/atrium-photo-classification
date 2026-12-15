@@ -143,6 +143,11 @@ One `Dockerfile` builds two images, each published to GHCR in CPU
 | `ghcr.io/arubrno/atrium-photo-classification:<version>` | command line |
 | `ghcr.io/arubrno/atrium-photo-classification-api:<version>` | HTTP service |
 
+Each release is also tagged `latest` (CPU) and `latest-cuda` (CUDA),
+which follow the newest stable release; pre-releases do not move them.
+Compose uses `latest` unless `IMAGE_VERSION` in `.env` pins a version
+(e.g. `1.1.0`), which keeps runs reproducible.
+
 No weights are baked into the images; CLIP and the classifier are
 downloaded on first use and cached in the `hf-cache` volume.
 
