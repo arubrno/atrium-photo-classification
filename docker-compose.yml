@@ -1,6 +1,6 @@
 services:
   classify:
-    image: ghcr.io/arubrno/atrium-photo-classification:${IMAGE_VERSION:-dev}${IMAGE_TAG_SUFFIX:-}
+    image: ghcr.io/arubrno/atrium-photo-classification:${IMAGE_VERSION:-latest}${IMAGE_TAG_SUFFIX:-}
     user: "${ATRIUM_UID:-10001}:0"
     build:
       context: .
@@ -32,7 +32,7 @@ services:
 
   api:
     profiles: ["api"]
-    image: ghcr.io/arubrno/atrium-photo-classification-api:${IMAGE_VERSION:-dev}${IMAGE_TAG_SUFFIX:-}
+    image: ghcr.io/arubrno/atrium-photo-classification-api:${IMAGE_VERSION:-latest}${IMAGE_TAG_SUFFIX:-}
     user: "${ATRIUM_UID:-10001}:0"
     build:
       context: .

@@ -79,6 +79,19 @@ jobs:
             ver="ci"
           fi
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          # Publish tags: <version><suffix>, plus the moving latest<suffix>
+          # for stable releases (a SemVer pre-release contains '-').
+          image="ghcr.io/${owner}/${{ matrix.image_name }}"
+          suffix="${{ matrix.tag_suffix }}"
+          tags="${image}:${ver}${suffix}"
+          if [[ "$ver" != *-* ]]; then
+            tags="${tags}"$'\n'"${image}:latest${suffix}"
+          fi
+          {
+            echo "tags<<EOF"
+            echo "$tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build image for smoke test
         uses: docker/build-push-action@v7
@@ -147,7 +160,7 @@ jobs:
           context: .
           target: ${{ matrix.target }}
           push: true
-          tags: ghcr.io/${{ steps.meta.outputs.owner }}/${{ matrix.image_name }}:${{ steps.meta.outputs.version }}${{ matrix.tag_suffix }}
+          tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             TORCH_INDEX_URL=${{ matrix.torch_index_url }}
           cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.target }}
