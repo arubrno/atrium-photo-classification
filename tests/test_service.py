@@ -529,3 +529,27 @@ def test_embed_errors_and_limits(trained_model, dataset):
         assert client.post("/embed", files=[
             ("files", ("big.png", b"\x00" * 20_000, "image/png"))
         ]).status_code == 413
+
+
+def test_serve_without_model_fails(monkeypatch, capsys):
+    monkeypatch.delenv("MODEL_DIR", raising=False)
+    monkeypatch.delenv("MODEL_REPO", raising=False)
+    assert cli_main(["serve"]) != 0
+    assert "MODEL_DIR or MODEL_REPO" in capsys.readouterr().err
+
+
+def test_serve_starts_service(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "atrium_photo_classification.service.__main__.main",
+        lambda: calls.append(1) or 0)
+    assert cli_main(["serve"]) == 0
+    assert calls == [1]
+
+
+def test_serve_without_service_extra(monkeypatch, capsys):
+    monkeypatch.setitem(
+        sys.modules, "atrium_photo_classification.service.__main__", None)
+    assert cli_main(["serve"]) != 0
+    err = capsys.readouterr().err
+    assert "service" in err and "pip install" in err

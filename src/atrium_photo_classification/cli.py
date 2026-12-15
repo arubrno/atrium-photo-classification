@@ -258,11 +258,26 @@ def parser() -> argparse.ArgumentParser:
                    help="precomputed embeddings instead of the images")
     run_args(s)
     s.set_defaults(func=cmd_evaluate)
+
+    sub.add_parser("serve", help="start the HTTP service (configured by "
+                                 "environment variables, see README)")
     return p
+
+
+def cmd_serve() -> int:
+    try:
+        from .service.__main__ import main as serve
+    except ModuleNotFoundError as e:
+        print(f"error: the HTTP service needs the 'service' extra "
+              f"(pip install '{NAME}[service]'): {e}", file=sys.stderr)
+        return 1
+    return serve()
 
 
 def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
+    if a.command == "serve":
+        return cmd_serve()
     if getattr(a, "class_weight", None) == "none":
         a.class_weight = None
     try:

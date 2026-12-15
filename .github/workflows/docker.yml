@@ -38,23 +38,9 @@ jobs:
       matrix:
         include:
           - variant: cpu
-            target: base
-            image_name: atrium-photo-classification
-            torch_index_url: https://download.pytorch.org/whl/cpu
-            tag_suffix: ""
-          - variant: cpu
-            target: api
-            image_name: atrium-photo-classification-api
             torch_index_url: https://download.pytorch.org/whl/cpu
             tag_suffix: ""
           - variant: cuda
-            target: base
-            image_name: atrium-photo-classification
-            torch_index_url: https://download.pytorch.org/whl/cu126
-            tag_suffix: "-cuda"
-          - variant: cuda
-            target: api
-            image_name: atrium-photo-classification-api
             torch_index_url: https://download.pytorch.org/whl/cu126
             tag_suffix: "-cuda"
 
@@ -81,7 +67,7 @@ jobs:
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           # Publish tags: <version><suffix>, plus the moving latest<suffix>
           # for stable releases (a SemVer pre-release contains '-').
-          image="ghcr.io/${owner}/${{ matrix.image_name }}"
+          image="ghcr.io/${owner}/atrium-photo-classification"
           suffix="${{ matrix.tag_suffix }}"
           tags="${image}:${ver}${suffix}"
           if [[ "$ver" != *-* ]]; then
@@ -97,32 +83,29 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: ${{ matrix.target }}
           load: true
-          tags: local/${{ matrix.image_name }}:ci
+          tags: local/atrium-photo-classification:ci
           build-args: |
             TORCH_INDEX_URL=${{ matrix.torch_index_url }}
-          cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}-${{ matrix.target }}
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
 
-      - name: Smoke test base image
-        if: matrix.target == 'base'
+      - name: Smoke test command line
         run: |
-          IMG="local/${{ matrix.image_name }}:ci"
+          IMG="local/atrium-photo-classification:ci"
           docker run --rm "$IMG" --version
           uid=$(docker run --rm --entrypoint id "$IMG" -u)
           test "$uid" != "0"
           docker run --rm --entrypoint python "$IMG" \
             -c "import torch, open_clip; print(torch.__version__)"
 
-      - name: Smoke test api image
-        if: matrix.target == 'api'
+      - name: Smoke test HTTP service
         run: |
-          IMG="local/${{ matrix.image_name }}:ci"
-          uid=$(docker run --rm --entrypoint id "$IMG" -u)
-          test "$uid" != "0"
+          IMG="local/atrium-photo-classification:ci"
+          # No HEALTHCHECK in the image: batch runs must not turn unhealthy
+          test "$(docker inspect -f '{{json .Config.Healthcheck}}' "$IMG")" = null
           # Missing MODEL_DIR / MODEL_REPO must fail fast with non-zero status
-          if docker run --rm "$IMG" 2>err.txt; then
+          if docker run --rm "$IMG" serve 2>err.txt; then
             echo "expected startup failure without model config" >&2
             exit 1
           fi
@@ -133,7 +116,7 @@ jobs:
             -e DEVICE=cpu \
             -e MODEL_DIR=/models \
             -v /tmp/smoke-model:/models:ro \
-            "$IMG")
+            "$IMG" serve)
           trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
           for _ in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:18000/health >/dev/null 2>&1; then
@@ -158,9 +141,8 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             TORCH_INDEX_URL=${{ matrix.torch_index_url }}
-          cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.target }}
+          cache-from: type=gha,scope=${{ matrix.variant }}

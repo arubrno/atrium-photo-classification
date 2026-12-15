@@ -4,7 +4,6 @@ services:
     user: "${ATRIUM_UID:-10001}:0"
     build:
       context: .
-      target: base
       args:
         TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
     environment:
@@ -32,13 +31,14 @@ services:
 
   api:
     profiles: ["api"]
-    image: ghcr.io/arubrno/atrium-photo-classification-api:${IMAGE_VERSION:-latest}${IMAGE_TAG_SUFFIX:-}
+    # The same image as classify, running the HTTP service.
+    image: ghcr.io/arubrno/atrium-photo-classification:${IMAGE_VERSION:-latest}${IMAGE_TAG_SUFFIX:-}
     user: "${ATRIUM_UID:-10001}:0"
     build:
       context: .
-      target: api
       args:
         TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    command: ["serve"]
     env_file:
       - path: .env
         required: false
@@ -59,6 +59,13 @@ services:
         bind:
           create_host_path: false
       - hf-cache:/cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-m",
+             "atrium_photo_classification.service.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
     stop_grace_period: 30s
 
 volumes:
