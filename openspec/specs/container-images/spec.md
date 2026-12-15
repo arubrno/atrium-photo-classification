@@ -58,6 +58,12 @@ SHALL add NVIDIA GPU device reservations for both `classify` and `api`.
 `PORT` and request limits so switching between CPU and GPU requires editing
 only `.env`.
 
+The image version SHALL default to `latest` both in `docker-compose.yml`
+(when `IMAGE_VERSION` is unset) and in `.env.example`, so that the images
+referenced by a fresh `.env` exist in GHCR in both the CPU and the GPU
+preset. `.env.example` SHALL recommend pinning `IMAGE_VERSION` to a
+released version for reproducible runs.
+
 In the Compose deployment, `MODEL_DIR` in `.env` SHALL be the host path of
 the trained model directory (absolute, or relative to the Compose project
 directory). When it is set, the `api` service SHALL mount that directory
@@ -97,6 +103,18 @@ SHALL make the service fail to start with an error naming the host path.
   `classify` and `api` without editing Compose files or passing extra `-f`
   flags
 
+#### Scenario: Default image version resolves to the latest release
+- **WHEN** an operator copies `.env.example` to `.env`, selects the GPU
+  preset without changing `IMAGE_VERSION`, and runs `docker compose pull`
+- **THEN** Compose pulls
+  `ghcr.io/arubrno/atrium-photo-classification:latest-cuda` and
+  `ghcr.io/arubrno/atrium-photo-classification-api:latest-cuda`
+
+#### Scenario: Pinned image version
+- **WHEN** `.env` sets `IMAGE_VERSION=1.1.0` with the CPU preset
+- **THEN** Compose uses `atrium-photo-classification:1.1.0` and
+  `atrium-photo-classification-api:1.1.0`
+
 #### Scenario: Model directory given as a host path
 - **WHEN** `.env` sets `MODEL_DIR` to a host directory containing
   `model.json` and `weights.npz`, outside the project directory, and the
@@ -119,6 +137,12 @@ both CPU and CUDA variants of both images to GHCR:
 `ghcr.io/arubrno/atrium-photo-classification-api:<version>` and
 `ghcr.io/arubrno/atrium-photo-classification-api:<version>-cuda`.
 
+When the version contains no `-` (not a SemVer pre-release), the workflow
+SHALL additionally publish the same images under the moving tags `latest`
+(CPU) and `latest-cuda` (CUDA) for both images, pointing to the same
+digests as the corresponding `<version>` and `<version>-cuda` tags. A
+pre-release version SHALL NOT move `latest` or `latest-cuda`.
+
 #### Scenario: Pull request verification
 - **WHEN** a pull request is opened or updated
 - **THEN** CI runs pytest and verifies that both `base` and `api` images
@@ -130,4 +154,14 @@ both CPU and CUDA variants of both images to GHCR:
   `atrium-photo-classification:0.2.0`,
   `atrium-photo-classification:0.2.0-cuda`,
   `atrium-photo-classification-api:0.2.0` and
-  `atrium-photo-classification-api:0.2.0-cuda` to GHCR
+  `atrium-photo-classification-api:0.2.0-cuda` to GHCR, and also
+  `atrium-photo-classification:latest`,
+  `atrium-photo-classification:latest-cuda`,
+  `atrium-photo-classification-api:latest` and
+  `atrium-photo-classification-api:latest-cuda` pointing to the same
+  digests
+
+#### Scenario: Pre-release tag
+- **WHEN** a tag `v0.3.0-rc1` is pushed
+- **THEN** CI pushes the `0.3.0-rc1` and `0.3.0-rc1-cuda` tags of both
+  images and leaves `latest` and `latest-cuda` unchanged
