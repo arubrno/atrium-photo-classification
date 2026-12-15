@@ -47,3 +47,5 @@ None.
   `CITATION.cff` at release.
 - Operators who pull `atrium-photo-classification-api` or run it with
   `docker run` must switch to the unified image and add `serve`.
+- The Compose file needs an image of 2.0.0 or later; an older pinned
+  `IMAGE_VERSION` has no `serve`.
