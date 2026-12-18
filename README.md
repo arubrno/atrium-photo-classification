@@ -35,7 +35,7 @@ Without installing anything, use the
 
 The tool ships no classifier. Trained models are published on Hugging
 Face in the collection
-[arubrno/atrium-photo-classification](https://huggingface.co/collections/arubrno/atrium-photo-classification).
+[aiscr/atrium-photo-classification](https://huggingface.co/collections/aiscr/atrium-photo-classification).
 Each model card lists the categories, the training data, the evaluation
 and the CLIP model the classifier was trained on; the tool loads that
 CLIP model itself.
@@ -54,7 +54,7 @@ directory is refused unless `--overwrite` is given.
 ### Classify photos
 
 ```sh
-hf download arubrno/atrium-photo-classification-coarse \
+hf download aiscr/atrium-photo-classification-coarse \
     --local-dir models/coarse
 atrium-photo-classification predict models/coarse photos/ --out runs/pred
 ```
@@ -164,7 +164,7 @@ curl -sS -X POST localhost:8000/predict -F "files=@photo.jpg"
 
 In `.env`, the classifier is required and has no default. Set
 `MODEL_REPO` to a model from [Models](#models) (for example
-`arubrno/atrium-photo-classification-coarse`), optionally pinned by
+`aiscr/atrium-photo-classification-coarse`), optionally pinned by
 `MODEL_REVISION`, or `MODEL_DIR` to a downloaded model directory on the
 host (absolute or relative to the repository; Compose mounts it
 read-only). The GPU preset needs the NVIDIA Container Toolkit. On Linux,
@@ -186,7 +186,7 @@ it as flags:
 
 ```sh
 docker run -d -p 8000:8000 \
-    -e MODEL_REPO=arubrno/atrium-photo-classification-coarse \
+    -e MODEL_REPO=aiscr/atrium-photo-classification-coarse \
     --health-cmd "python -m atrium_photo_classification.service.healthcheck" \
     --health-interval 30s --health-timeout 5s --health-start-period 120s \
     ghcr.io/arubrno/atrium-photo-classification:latest serve
